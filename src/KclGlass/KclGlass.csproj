@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>KclGlass</AssemblyName>
+    <RootNamespace>KclGlass</RootNamespace>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <Deterministic>true</Deterministic>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <EnableDefaultItems>true</EnableDefaultItems>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="LiquidGlass.ps" LogicalName="KclGlass.LiquidGlass.ps" />
+    <EmbeddedResource Include="..\..\installer\KCLProUpdater.exe" LogicalName="KclGlass.updater.exe" />
+    <EmbeddedResource Include="..\..\assets\KCL_sunset_wallpaper.png" LogicalName="KclGlass.wallpaper.png" />
+    <EmbeddedResource Include="..\..\assets\KCL_kaze17.png" LogicalName="KclGlass.kaze17.png" />
+    <EmbeddedResource Include="..\..\assets\KCLPro_icon.png" LogicalName="KclGlass.icon.png" />
+    <EmbeddedResource Include="..\..\assets\mc_ascii.png" LogicalName="KclGlass.mc_ascii.png" />
+    <EmbeddedResource Include="..\..\assets\KCL_quick_card_bg.png" LogicalName="KclGlass.quickcard.png" />
+    <EmbeddedResource Include="..\..\assets\KCL_quick_card_bg_full.png" LogicalName="KclGlass.bridgewall.png" />
+    <EmbeddedResource Include="..\..\assets\bg\xingsilanue.webm" LogicalName="KclGlass.bg.xingsilanue.webm" />
+    <EmbeddedResource Include="..\..\assets\bg\xingsilanue.jpg" LogicalName="KclGlass.bg.xingsilanue.jpg" />
+    <EmbeddedResource Include="..\..\assets\bg\jishi.webm" LogicalName="KclGlass.bg.jishi.webm" />
+    <EmbeddedResource Include="..\..\assets\bg\jishi.jpg" LogicalName="KclGlass.bg.jishi.jpg" />
+    <EmbeddedResource Include="..\..\assets\bg\muou.webm" LogicalName="KclGlass.bg.muou.webm" />
+    <EmbeddedResource Include="..\..\assets\bg\muou.jpg" LogicalName="KclGlass.bg.muou.jpg" />
+    <EmbeddedResource Include="..\..\assets\bg\yizhi.mp4" LogicalName="KclGlass.bg.yizhi.mp4" />
+    <EmbeddedResource Include="..\..\assets\bg\yizhi.jpg" LogicalName="KclGlass.bg.yizhi.jpg" />
+    <EmbeddedResource Include="..\..\assets\bg\xingtong.mp4" LogicalName="KclGlass.bg.xingtong.mp4" />
+    <EmbeddedResource Include="..\..\assets\bg\xingtong.jpg" LogicalName="KclGlass.bg.xingtong.jpg" />
+    <EmbeddedResource Include="..\..\assets\bg\suxian.mp4" LogicalName="KclGlass.bg.suxian.mp4" />
+    <EmbeddedResource Include="..\..\assets\bg\suxian.jpg" LogicalName="KclGlass.bg.suxian.jpg" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="PresentationCore" />
+    <Reference Include="PresentationFramework" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="System.Xaml" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Security" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="Plain Craft Launcher 2">
+      <HintPath>..\..\out\Plain Craft Launcher.exe</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

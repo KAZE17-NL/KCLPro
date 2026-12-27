@@ -1,0 +1,20 @@
+# Build outputs
+bin/
+obj/
+*.user
+*.suo
+.vs/
+
+# Local machine / secrets
+*.pfx
+*.snk
+*.key
+*.pem
+deploy.log
+*.log
+
+# Local release artifacts (uploaded to GitHub Releases instead)
+release/
+KCLPro_安装包.exe
+payload.zip
+KCLPro_payload.zip
