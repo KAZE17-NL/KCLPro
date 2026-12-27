@@ -2,11 +2,11 @@
   "version": "1.3.1",
   "versionText": "V1.3.1",
   "published": "2026-12-27",
-  "notes": "KCL PRO V1.3.1: GitHub release 自动检测并在后台下载更新（curl 兼容代理/TUN，保留用户配置）；修复版本分组卡片整卡可点展开/收起；修复展开版本列表、Mod/整合包等长列表的玻璃背景拉伸。",
+  "notes": "KCL PRO V1.3.1: GitHub release 自动检测并在后台下载更新（curl 容错重试，保留用户配置）；修复版本分组卡片整卡可点展开/收起；修复展开版本列表、Mod/整合包等长列表的玻璃背景拉伸。",
   "payloadUrl": "https://github.com/KAZE17-NL/KCLPro/releases/download/v1.3.1/KCLPro_payload.zip",
-  "payloadSha256": "4f5379fe3782e0812ff7b942a5113fd45f04c04ca14cde73ae1f19e8b1127140",
-  "payloadSize": 42045600,
+  "payloadSha256": "9e03172771a8ec41d6916a4345d49947c79b94560ec1d7c9b55634ec53c0ae28",
+  "payloadSize": 42045651,
   "installerUrl": "https://github.com/KAZE17-NL/KCLPro/releases/download/v1.3.1/KCLPro_Setup.exe",
-  "installerSha256": "a168c5ff7ba4c9dd74f4b553f9a3f4c880965725963af11b1ef2a15ae90cf037",
+  "installerSha256": "0aebe9b7671a142520460d6c7b36e1e26de7a3f79766f87fe1e01cc7eefc94ad",
   "installerSize": 42201408
 }

@@ -394,8 +394,8 @@ internal static class KclAutoUpdate
 		{
 			string curl = Path.Combine(Environment.SystemDirectory, "curl.exe");
 			if (!File.Exists(curl)) curl = "curl.exe";
-			int maxSec = Math.Max(5, timeoutMs / 1000);
-			string args = "--ssl-no-revoke -L --fail --silent --show-error --connect-timeout 10 --max-time " + maxSec + " \"" + url.Replace("\"", "%22") + "\"";
+			int maxSec = Math.Max(8, timeoutMs / 1000);
+			string args = "--ssl-no-revoke -L --fail --silent --show-error --http1.1 --connect-timeout 8 --speed-limit 1024 --speed-time 8 --retry 3 --retry-delay 2 --retry-all-errors --max-time " + maxSec + " \"" + url.Replace("\"", "%22") + "\"";
 			ProcessStartInfo psi = new ProcessStartInfo(curl, args)
 			{
 				UseShellExecute = false,
@@ -447,7 +447,7 @@ internal static class KclAutoUpdate
 		{
 			string curl = Path.Combine(Environment.SystemDirectory, "curl.exe");
 			if (!File.Exists(curl)) curl = "curl.exe";
-			string args = "--ssl-no-revoke -L --fail --silent --show-error --retry 2 --retry-delay 3 --connect-timeout 30 --max-time 1800 -o \"" + dest + "\" \"" + url.Replace("\"", "%22") + "\"";
+			string args = "--ssl-no-revoke -L --fail --silent --show-error --http1.1 --connect-timeout 20 --speed-limit 10240 --speed-time 20 --retry 8 --retry-delay 3 --retry-all-errors --max-time 900 -o \"" + dest + "\" \"" + url.Replace("\"", "%22") + "\"";
 			ProcessStartInfo psi = new ProcessStartInfo(curl, args)
 			{
 				UseShellExecute = false,
