@@ -531,8 +531,36 @@ namespace KclGlass
                 row.Children.Add(downloadBtn);
                 stack.Children.Add(row);
 
-                var card = KclUi.GlassCard(stack, 22, new Thickness(22, 18, 22, 18), 0x98, 0x30, false);
-                card.Effect = new DropShadowEffect { BlurRadius = 34, ShadowDepth = 8, Opacity = 0.5, Color = Colors.Black };
+                var card = new Border
+                {
+                    CornerRadius = new CornerRadius(22),
+                    Padding = new Thickness(22, 18, 22, 18),
+                    Background = new LinearGradientBrush
+                    {
+                        StartPoint = new Point(0, 0),
+                        EndPoint = new Point(1, 1),
+                        GradientStops =
+                        {
+                            new GradientStop(Color.FromArgb(0xF7, 0x10, 0x1D, 0x3A), 0.0),
+                            new GradientStop(Color.FromArgb(0xF5, 0x1B, 0x16, 0x3D), 0.55),
+                            new GradientStop(Color.FromArgb(0xF7, 0x0C, 0x25, 0x45), 1.0)
+                        }
+                    },
+                    BorderBrush = new LinearGradientBrush
+                    {
+                        StartPoint = new Point(0, 0),
+                        EndPoint = new Point(1, 1),
+                        GradientStops =
+                        {
+                            new GradientStop(Color.FromArgb(0xC8, 0xA8, 0xEA, 0xFF), 0.0),
+                            new GradientStop(Color.FromArgb(0x70, 0xFF, 0xFF, 0xFF), 0.5),
+                            new GradientStop(Color.FromArgb(0xB0, 0xD8, 0xA8, 0xFF), 1.0)
+                        }
+                    },
+                    BorderThickness = new Thickness(1),
+                    Child = stack,
+                    Effect = new DropShadowEffect { BlurRadius = 38, ShadowDepth = 10, Opacity = 0.58, Color = Colors.Black }
+                };
                 win.Content = card;
                 win.KeyDown += (s, e) =>
                 {

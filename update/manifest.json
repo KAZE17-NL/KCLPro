@@ -4,9 +4,9 @@
   "published": "2026-12-27",
   "notes": "KCL PRO V1.3.5：左下角新增常驻「检查更新」按钮，当前没有下载任务时点击即可手动检查 GitHub 最新版本；检测到新版本时先弹出液态玻璃确认窗，选择「暂不更新」不会下载，点击「立即下载」后左下角按钮实时显示下载百分比（0%–100%）；下载校验 SHA-256 通过后提示关闭启动器自动覆盖更新，启动自动检查同样先询问再下载，主题、壁纸与账号配置全部保留。",
   "payloadUrl": "https://github.com/KAZE17-NL/KCLPro/releases/download/v1.3.5/KCLPro_payload.zip",
-  "payloadSha256": "22f845b0ef1a3c3ebe0b05ba26602780e96cc10b65808ca9318b9b5d279184ff",
-  "payloadSize": 42055934,
+  "payloadSha256": "e25da74eb8a72401c10d494ba96d3cd18399598c8533ead9e27eee217bee741d",
+  "payloadSize": 42056076,
   "installerUrl": "https://github.com/KAZE17-NL/KCLPro/releases/download/v1.3.5/KCLPro_Setup.exe",
-  "installerSha256": "9e5659877045ac8479979303308c2ddf24fb192510004b98606715f73666c2ae",
-  "installerSize": 42212672
+  "installerSha256": "9f5881d50e5cc15a664b6acab1666b42aad1f4803e092dc3d9022eb798887d34",
+  "installerSize": 42213184
 }

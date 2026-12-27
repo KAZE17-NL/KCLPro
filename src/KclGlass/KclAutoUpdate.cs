@@ -257,6 +257,11 @@ internal static class KclAutoUpdate
 			string json = null;
 			string lastErr = null;
 			string[] urls = ManifestUrls;
+			string testManifest = Environment.GetEnvironmentVariable("KCLPRO_UPDATE_MANIFEST");
+			if (!string.IsNullOrWhiteSpace(testManifest))
+			{
+				urls = new string[1] { testManifest.Trim() };
+			}
 			for (int i = 0; i < urls.Length; i++)
 			{
 				try
