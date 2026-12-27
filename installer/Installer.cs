@@ -134,7 +134,7 @@ namespace KclProSetup
                     string exe = Path.Combine(target, LauncherExe);
                     string un = Path.Combine(target, "Uninstall.exe");
                     key.SetValue("DisplayName", "KCL PRO");
-                    key.SetValue("DisplayVersion", "1.3.1");
+                    key.SetValue("DisplayVersion", "1.3.4");
                     key.SetValue("Publisher", "KAZE17 · KCL PRO 二创");
                     key.SetValue("DisplayIcon", exe + ",0");
                     key.SetValue("InstallLocation", target);

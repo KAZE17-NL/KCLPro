@@ -792,52 +792,52 @@ namespace KclGlass
             {
                 // 1) 星轨 / 进度环整体向中心收紧
                 var easeIn = new CubicEase { EasingMode = EasingMode.EaseIn };
-                var colX = new DoubleAnimation(1.0, 0.03, new Duration(TimeSpan.FromMilliseconds(430))) { EasingFunction = easeIn };
-                var colY = new DoubleAnimation(1.0, 0.03, new Duration(TimeSpan.FromMilliseconds(430))) { EasingFunction = easeIn };
+                var colX = new DoubleAnimation(1.0, 0.03, new Duration(TimeSpan.FromMilliseconds(230))) { EasingFunction = easeIn };
+                var colY = new DoubleAnimation(1.0, 0.03, new Duration(TimeSpan.FromMilliseconds(230))) { EasingFunction = easeIn };
                 _orbitScale.BeginAnimation(ScaleTransform.ScaleXProperty, colX);
                 _orbitScale.BeginAnimation(ScaleTransform.ScaleYProperty, colY);
-                var orbFade = new DoubleAnimation(1.0, 0.0, new Duration(TimeSpan.FromMilliseconds(360)))
+                var orbFade = new DoubleAnimation(1.0, 0.0, new Duration(TimeSpan.FromMilliseconds(190)))
                 {
-                    BeginTime = TimeSpan.FromMilliseconds(80),
+                    BeginTime = TimeSpan.FromMilliseconds(20),
                     EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
                 };
                 _orbitLayer.BeginAnimation(UIElement.OpacityProperty, orbFade);
-                _halo.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.9, 0.0, new Duration(TimeSpan.FromMilliseconds(320))) { EasingFunction = easeIn });
+                _halo.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.9, 0.0, new Duration(TimeSpan.FromMilliseconds(170))) { EasingFunction = easeIn });
 
                 // 2) 徽标放大淡出
                 var grow = new QuarticEase { EasingMode = EasingMode.EaseOut };
-                var growX = new DoubleAnimation(1.0, 1.46, new Duration(TimeSpan.FromMilliseconds(480))) { BeginTime = TimeSpan.FromMilliseconds(30), EasingFunction = grow };
-                var growY = new DoubleAnimation(1.0, 1.46, new Duration(TimeSpan.FromMilliseconds(480))) { BeginTime = TimeSpan.FromMilliseconds(30), EasingFunction = grow };
+                var growX = new DoubleAnimation(1.0, 1.46, new Duration(TimeSpan.FromMilliseconds(250))) { BeginTime = TimeSpan.FromMilliseconds(0), EasingFunction = grow };
+                var growY = new DoubleAnimation(1.0, 1.46, new Duration(TimeSpan.FromMilliseconds(250))) { BeginTime = TimeSpan.FromMilliseconds(0), EasingFunction = grow };
                 _badgeScale.BeginAnimation(ScaleTransform.ScaleXProperty, growX);
                 _badgeScale.BeginAnimation(ScaleTransform.ScaleYProperty, growY);
-                var badgeFade = new DoubleAnimation(1.0, 0.0, new Duration(TimeSpan.FromMilliseconds(430)))
+                var badgeFade = new DoubleAnimation(1.0, 0.0, new Duration(TimeSpan.FromMilliseconds(200)))
                 {
-                    BeginTime = TimeSpan.FromMilliseconds(90),
+                    BeginTime = TimeSpan.FromMilliseconds(20),
                     EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
                 };
                 _badgeOuter.BeginAnimation(UIElement.OpacityProperty, badgeFade);
 
                 // 3) 文案淡出并上移
                 if (_titleHost != null)
-                    _titleHost.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, 0.0, new Duration(TimeSpan.FromMilliseconds(230))) { EasingFunction = easeIn });
+                    _titleHost.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, 0.0, new Duration(TimeSpan.FromMilliseconds(120))) { EasingFunction = easeIn });
                 if (_titleMove != null)
-                    _titleMove.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0.0, -12.0, new Duration(TimeSpan.FromMilliseconds(300))) { EasingFunction = easeIn });
+                    _titleMove.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0.0, -12.0, new Duration(TimeSpan.FromMilliseconds(150))) { EasingFunction = easeIn });
                 if (_footer != null)
-                    _footer.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, 0.0, new Duration(TimeSpan.FromMilliseconds(200))) { EasingFunction = easeIn });
+                    _footer.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, 0.0, new Duration(TimeSpan.FromMilliseconds(100))) { EasingFunction = easeIn });
                 if (_starLayer != null)
-                    _starLayer.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, 0.0, new Duration(TimeSpan.FromMilliseconds(300))) { EasingFunction = easeIn });
+                    _starLayer.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, 0.0, new Duration(TimeSpan.FromMilliseconds(130))) { EasingFunction = easeIn });
 
                 // 4) 窗体淡出后关闭
-                var fade = new DoubleAnimation(sw.Opacity, 0.0, new Duration(TimeSpan.FromMilliseconds(420)))
+                var fade = new DoubleAnimation(sw.Opacity, 0.0, new Duration(TimeSpan.FromMilliseconds(180)))
                 {
-                    BeginTime = TimeSpan.FromMilliseconds(170),
-                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+                    BeginTime = TimeSpan.FromMilliseconds(0),
+                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
                 };
                 fade.Completed += (s, e) => FinishClose(sw);
                 sw.BeginAnimation(UIElement.OpacityProperty, fade);
 
                 // 安全兜底
-                var guard = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(1400) };
+                var guard = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(900) };
                 guard.Tick += (s, e) => { guard.Stop(); if (_win != null) FinishClose(sw); };
                 guard.Start();
             }

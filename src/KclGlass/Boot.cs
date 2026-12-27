@@ -2416,11 +2416,46 @@ public static class Boot
 		}
 	}
 
-	private static void BeginCloseKclSplash()
+	private static void BeginCloseKclSplash(Action onClosed = null)
 	{
 		Window sw = _kclSplash;
-		if (sw == null || _splashClosing)
+		if (sw == null)
 		{
+			if (onClosed != null)
+			{
+				try
+				{
+					onClosed();
+				}
+				catch (Exception ex0)
+				{
+					Log("splash closed callback: " + ex0.Message);
+				}
+			}
+			return;
+		}
+		if (_splashClosing)
+		{
+			if (onClosed != null)
+			{
+				DispatcherTimer wait = new DispatcherTimer(DispatcherPriority.Render)
+				{
+					Interval = TimeSpan.FromMilliseconds(260.0)
+				};
+				wait.Tick += delegate
+				{
+					wait.Stop();
+					try
+					{
+						onClosed();
+					}
+					catch (Exception exW)
+					{
+						Log("splash wait callback: " + exW.Message);
+					}
+				};
+				wait.Start();
+			}
 			return;
 		}
 		_splashClosing = true;
@@ -2431,6 +2466,17 @@ public static class Boot
 				if (_kclSplash == sw)
 				{
 					_kclSplash = null;
+				}
+				if (onClosed != null)
+				{
+					try
+					{
+						onClosed();
+					}
+					catch (Exception ex2)
+					{
+						Log("splash close callback: " + ex2.Message);
+					}
 				}
 			});
 		}
@@ -2446,6 +2492,70 @@ public static class Boot
 			{
 			}
 			Log("close kcl splash: " + ex.Message);
+			if (onClosed != null)
+			{
+				try
+				{
+					onClosed();
+				}
+				catch (Exception ex3)
+				{
+					Log("splash fallback callback: " + ex3.Message);
+				}
+			}
+		}
+	}
+
+	private static void RevealMainWindowEntrance(Window w)
+	{
+		try
+		{
+			if (_mainShown)
+			{
+				return;
+			}
+			_mainShown = true;
+			IntPtr handle = new WindowInteropHelper(w).Handle;
+			if (handle != IntPtr.Zero)
+			{
+				int cloak = 0;
+				DwmSetWindowAttribute(handle, 13, ref cloak, 4);
+				ShowWindow(handle, 5);
+				SetForegroundWindow(handle);
+			}
+			if (_railWin != null && !_railWin.IsVisible)
+			{
+				ShowRailWindow();
+			}
+			StartMainEntrance(w);
+			Log("main shown after skin");
+			Log("main entrance started");
+		}
+		catch (Exception ex)
+		{
+			Log("reveal main entrance: " + ex.Message);
+			try
+			{
+				EntranceFx.RestoreImmediately(w);
+				_entranceUntil = DateTime.MinValue;
+				if (_panForm != null)
+				{
+					_panForm.Opacity = 1.0;
+				}
+				IntPtr handle2 = new WindowInteropHelper(w).Handle;
+				if (handle2 != IntPtr.Zero)
+				{
+					int cloak2 = 0;
+					DwmSetWindowAttribute(handle2, 13, ref cloak2, 4);
+					ShowWindow(handle2, 5);
+				}
+				SetDwmBackdrop(w);
+				_mainShown = true;
+				ShowRailWindow();
+			}
+			catch
+			{
+			}
 		}
 	}
 
@@ -2816,22 +2926,17 @@ public static class Boot
 						w.UpdateLayout();
 						w.InvalidateVisual();
 						SetDwmBackdrop(w);
-						PrepareMainEntrance();
+						PrepareMainEntrance(w);
 						if (_railWin != null)
 						{
 							_railWin.Opacity = 0.0;
 						}
-						IntPtr handle = new WindowInteropHelper(w).Handle;
-						if (handle != IntPtr.Zero)
+						// 主窗口先保持隐藏：等星轨启动窗快速收束完成后，再显示并从右侧滑入（避免空白窗体闪一下）
+						Log("main ready, waiting splash handoff");
+						BeginCloseKclSplash(delegate
 						{
-							ShowWindow(handle, 5);
-							SetForegroundWindow(handle);
-						}
-						_mainShown = true;
-						ShowRailWindow();
-						StartMainEntrance();
-						BeginCloseKclSplash();
-						Log("main shown after skin");
+							RevealMainWindowEntrance(w);
+						});
 					}
 					catch (Exception ex3)
 					{
@@ -2844,9 +2949,17 @@ public static class Boot
 								_preSkinHideTimer.Stop();
 								_preSkinHideTimer = null;
 							}
+							EntranceFx.RestoreImmediately(w);
+							_entranceUntil = DateTime.MinValue;
+							if (_panForm != null)
+							{
+								_panForm.Opacity = 1.0;
+							}
 							IntPtr handle2 = new WindowInteropHelper(w).Handle;
 							if (handle2 != IntPtr.Zero)
 							{
+								int cloak2 = 0;
+								DwmSetWindowAttribute(handle2, 13, ref cloak2, 4);
 								ShowWindow(handle2, 5);
 							}
 						}
@@ -2871,17 +2984,56 @@ public static class Boot
 		}
 	}
 
-	private static void PrepareMainEntrance()
+	private static void PrepareMainEntrance(Window w)
 	{
 		try
 		{
 			if (_panForm != null)
 			{
-				_panForm.Opacity = 0.0;
+				_panForm.Opacity = 0.86;
 				_panForm.RenderTransformOrigin = new Point(0.5, 0.5);
-				_panFormScale = new ScaleTransform(0.986, 0.986);
+				_panFormScale = new ScaleTransform(0.992, 0.992);
 				_panForm.RenderTransform = _panFormScale;
-				_entranceUntil = DateTime.UtcNow.AddMilliseconds(760.0);
+				_entranceUntil = DateTime.UtcNow.AddMilliseconds(1650.0);
+			}
+			EntranceFx.Prepare(w);
+			// 在星轨启动窗收尾的 ~400ms 里把侧栏窗和拖影窗预热好（均为透明不可见状态），主窗落地即可零延迟开始滑入
+			if (_railWin != null)
+			{
+				_railWin.Opacity = 0.0;
+				_railWin.IsHitTestVisible = false;
+				try
+				{
+					ShowRailWindow();
+				}
+				catch (Exception exRail)
+				{
+					Log("rail pre-show: " + exRail.Message);
+				}
+			}
+			try
+			{
+				EntranceFx.PrewarmTrail(w);
+			}
+			catch (Exception exTrail)
+			{
+				Log("trail prewarm: " + exTrail.Message);
+			}
+			// 在星轨启动窗收尾的 ~250ms 里把主窗 Show 出来预渲染：先用 DWM cloak 让窗口不可见，WPF 仍完成内容绘制；落地时解除 cloak 直接带着完整画面滑入，避免首帧灰色 Acrylic 空板
+			try
+			{
+				IntPtr offHandle = new WindowInteropHelper(w).Handle;
+				if (offHandle != IntPtr.Zero)
+				{
+					int cloak = 1;
+					int hrCloak = DwmSetWindowAttribute(offHandle, 13, ref cloak, 4);
+					ShowWindow(offHandle, 4);
+					Log("main pre-show cloaked hr=" + hrCloak + " at " + w.Left.ToString("F0"));
+				}
+			}
+			catch (Exception exPre)
+			{
+				Log("main pre-show: " + exPre.Message);
 			}
 		}
 		catch (Exception ex)
@@ -2890,19 +3042,20 @@ public static class Boot
 		}
 	}
 
-	private static void StartMainEntrance()
+	private static void StartMainEntrance(Window w)
 	{
 		try
 		{
 			if (_panForm != null)
 			{
-				AnimFade(_panForm, 0.0, 1.0, 460, 0, new QuarticEase
+				_panForm.Opacity = 0.86;
+				AnimFade(_panForm, 0.86, 1.0, 320, 0, new QuarticEase
 				{
 					EasingMode = EasingMode.EaseOut
 				});
 				if (_panFormScale != null)
 				{
-					AnimScale(_panFormScale, 0.986, 1.0, 620, 0, new QuarticEase
+					AnimScale(_panFormScale, 0.992, 1.0, 620, 0, new QuarticEase
 					{
 						EasingMode = EasingMode.EaseOut
 					});
@@ -2910,10 +3063,11 @@ public static class Boot
 			}
 			if (_railWin != null)
 			{
-				_railWin.Opacity = 1.0;
-				DoubleAnimation animation = new DoubleAnimation(0.0, 1.0, new Duration(TimeSpan.FromMilliseconds(460.0)))
+				_railWin.IsHitTestVisible = true;
+				_railWin.Opacity = 0.0;
+				DoubleAnimation animation = new DoubleAnimation(0.0, 1.0, new Duration(TimeSpan.FromMilliseconds(400.0)))
 				{
-					BeginTime = TimeSpan.FromMilliseconds(60.0),
+					BeginTime = TimeSpan.FromMilliseconds(90.0),
 					EasingFunction = new CubicEase
 					{
 						EasingMode = EasingMode.EaseOut
@@ -2921,6 +3075,7 @@ public static class Boot
 				};
 				_railWin.BeginAnimation(UIElement.OpacityProperty, animation);
 			}
+			EntranceFx.Start(w);
 		}
 		catch (Exception ex)
 		{

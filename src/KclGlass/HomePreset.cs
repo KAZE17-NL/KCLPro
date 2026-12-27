@@ -401,7 +401,7 @@ namespace KclGlass
                 VerticalAlignment = VerticalAlignment.Top,
                 Child = new TextBlock
                 {
-                    Text = "V1.3.0",
+                    Text = "V1.3.4",
                     FontFamily = LatinFont, FontSize = 11, FontWeight = FontWeights.Bold,
                     Foreground = Brushes.White
                 }
@@ -411,7 +411,15 @@ namespace KclGlass
             head.Children.Add(ver);
             wrap.Children.Add(head);
 
-            wrap.Children.Add(BuildLogCard("V1.3.0", "本次更新 · 大卡快捷入口与增强工具", Aqua, new[]
+            wrap.Children.Add(BuildLogCard("V1.3.4", "本次更新 · 丝滑入场动画与全版本升级通道", Aqua, new[]
+            {
+                new LogItem("丝滑启动入场", "主窗口自右侧平滑滑入居中，左侧保留 3 层半透明模糊玻璃拖影；落位后更新日志纵向裁切扫入，并带青白粉扫描线。"),
+                new LogItem("首帧完整渲染", "修复启动交接时的灰白空板：主窗在隐藏状态下完成首帧绘制后再滑入，启动窗关闭到滑入开始衔接约 42ms，异常时自动解除隐藏与残影。"),
+                new LogItem("全版本升级通道", "GitHub Releases 自动更新全量开启：保留 V1.3.1 等历史版本；旧版本启动后自动检测 V1.3.4，后台下载并校验 SHA-256，退出后自动覆盖。"),
+                new LogItem("配置无损保留", "更新时保留主题、自定义主色、公告、壁纸与账号数据，仅把版本号写入 V1.3.4；安装包与核心 DLL 已重新签名。")
+            }));
+
+            wrap.Children.Add(BuildLogCard("V1.3.0", "往期更新 · 大卡快捷入口与增强工具", Aqua, new[]
             {
                 new LogItem("继续游玩大卡", "左侧 3D 圆框上方改为 282×96 整卡大图，铺满「林间栈桥」背景并叠加玻璃高光、暗角与标签，点一下继续上次存档。"),
                 new LogItem("启动诊断", "Mod 一键体检（重复/缺失前置/已知冲突，可一键禁用旧重复项）；存档启动前自动快照并可恢复副本；崩溃日志自动归类；下载队列中心支持并行、断点续传与失败重试。"),

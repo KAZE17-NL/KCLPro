@@ -2,6 +2,10 @@
 
 KCL PRO 是基于 PCL 2.13.0.1 的 WPF 液态玻璃改版启动器：实时 GPU 液态玻璃、6 款默认动态壁纸、3D 皮肤展示、KCL Hub 扩展工具、陶瓦联机、Mod / 整合包 / 资源包管理，以及 **GitHub 自动更新**。
 
+> 当前版本：**V1.3.4**（丝滑启动入场动画 + 全版本自动更新通道）。
+> 历史版本（如 `v1.3.1`）的 Release 与安装包永久保留在 [Releases](https://github.com/KAZE17-NL/KCLPro/releases)，不会删除或覆盖。
+> V1.3.1 及以上版本会在启动后自动检测最新清单并后台升级；V1.3.0 及更早版本不含内置 GitHub 更新模块，需要手动下载一次 `KCLPro_Setup.exe` 安装，之后即可自动接收后续更新。
+
 ## 仓库内容
 
 | 目录 | 说明 |
@@ -46,13 +50,14 @@ dotnet build src\KclGlass\KclGlass.csproj -c Release
 
 ## 发布新版本（GitHub Release）
 
-1. 修改 `PCL\KCLPro.json` 与 `KclProTools.VersionText` 中的版本号，例如 `V1.3.2`。
-2. 运行 `scripts/build.ps1` 生成签名的 `KCLPro_安装包.exe`、`payload.zip`（`KCLPro_payload.zip`）。
-3. 创建 tag 为 `v1.3.2` 的 GitHub Release，上传以下三个资源：
+1. 修改 `PCL\KCLPro.json`、`KclProTools.VersionText` 与 `installer\Installer.cs` 中的版本号，例如 `V1.3.4`。
+2. 运行 `scripts/build.ps1 -Version V1.3.4` 生成签名的 `KCLPro_安装包.exe`、`payload.zip`（`KCLPro_payload.zip`）并更新 `update/manifest.json`。
+3. 创建 tag 为 `v1.3.4` 的**新** GitHub Release（不要删除、覆盖或改成 draft 任何历史版本），上传以下三个资源：
    - `KCLPro_payload.zip`（自动更新下载的覆盖包）
    - `KCLPro_Setup.exe`（新手安装包）
    - `manifest.json`（内容同步提交到 `main` 分支的 `update/manifest.json`）
-4. 已安装客户端会在下次启动时自动检测并静默完成更新。
+4. 确认新 Release 为 Latest 且非 prerelease；`releases/latest/download/manifest.json` 与 `main/update/manifest.json` 均指向新版本。
+5. 已安装客户端（V1.3.1 及以上）会在下次启动时自动检测并静默完成更新；更新器只改写配置中的 `version`，主题、自定义主色、公告、壁纸与账号配置保持不变。
 
 ## 上游与致谢
 
