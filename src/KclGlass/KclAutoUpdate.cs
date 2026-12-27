@@ -406,15 +406,49 @@ internal static class KclAutoUpdate
 
 	private static void DownloadFile(string url, string dest, Action<long, long> progress)
 	{
+		string parent = Path.GetDirectoryName(dest);
+		if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+
+		// 1) Use Windows built-in curl first. It follows GitHub's release-assets
+		// redirects reliably even when a local proxy / TUN or TLS revocation
+		// check makes .NET Framework HttpWebRequest stall.
+		try
+		{
+			string curl = Path.Combine(Environment.SystemDirectory, "curl.exe");
+			if (!File.Exists(curl)) curl = "curl.exe";
+			string args = "--ssl-no-revoke -L --fail --silent --show-error --retry 2 --retry-delay 3 --connect-timeout 30 --max-time 1800 -o \"" + dest + "\" \"" + url.Replace("\"", "%22") + "\"";
+			ProcessStartInfo psi = new ProcessStartInfo(curl, args)
+			{
+				UseShellExecute = false,
+				CreateNoWindow = true,
+				RedirectStandardError = true,
+				RedirectStandardOutput = true
+			};
+			using (Process p = Process.Start(psi))
+			{
+				string err = p.StandardError.ReadToEnd();
+				p.WaitForExit();
+				if (p.ExitCode == 0 && File.Exists(dest) && new FileInfo(dest).Length > 0)
+				{
+					Log("curl download ok " + new FileInfo(dest).Length + " bytes");
+					return;
+				}
+				Log("curl download failed exit=" + p.ExitCode + " " + (err ?? "").Trim());
+			}
+		}
+		catch (Exception ex)
+		{
+			Log("curl download unavailable: " + ex.Message);
+		}
+
+		// 2) Fallback: .NET Framework HttpWebRequest.
 		ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
 		HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
 		req.UserAgent = "KCLPro-AutoUpdate/" + KclProTools.VersionText + " (" + Owner + "/" + Repo + ")";
-		req.Timeout = 30000;
-		req.ReadWriteTimeout = 60000;
+		req.Timeout = 60000;
+		req.ReadWriteTimeout = 120000;
 		req.AllowAutoRedirect = true;
 		req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
-		string parent = Path.GetDirectoryName(dest);
-		if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
 		using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
 		using (Stream input = resp.GetResponseStream())
 		using (FileStream output = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None))

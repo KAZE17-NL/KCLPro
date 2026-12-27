@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace KclProUpdate
@@ -130,6 +131,7 @@ namespace KclProUpdate
                         return Fail("payload does not contain KclGlass.dll");
                     Backup(dir);
                     CopyTree(tmp, dir);
+                    PatchConfig(tmp, dir);
                     Log("update applied to " + dir);
                 }
                 finally
@@ -232,6 +234,8 @@ namespace KclProUpdate
             foreach (string file in files)
             {
                 string rel = file.Substring(src.Length).TrimStart('\\', '/');
+                if (rel.Replace('/', '\\').Equals("PCL\\KCLPro.json", StringComparison.OrdinalIgnoreCase))
+                    continue; // keep user settings; version is patched separately below
                 string target = Path.Combine(dst, rel);
                 string parent = Path.GetDirectoryName(target);
                 if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
@@ -251,6 +255,42 @@ namespace KclProUpdate
                     }
                 }
                 if (last != null) throw new Exception("copy failed: " + rel + " : " + last.Message);
+            }
+        }
+
+        private static void PatchConfig(string srcRoot, string dir)
+        {
+            try
+            {
+                string srcCfg = Path.Combine(srcRoot, "PCL\\KCLPro.json");
+                string dstCfg = Path.Combine(dir, "PCL\\KCLPro.json");
+                if (!File.Exists(srcCfg)) return;
+                string srcText = File.ReadAllText(srcCfg, Encoding.UTF8);
+                Match m = Regex.Match(srcText, "\"version\"\\s*:\\s*\"([^\"]*)\"");
+                if (!m.Success) return;
+                string ver = m.Groups[1].Value;
+                string cfgDir = Path.GetDirectoryName(dstCfg);
+                if (!string.IsNullOrEmpty(cfgDir)) Directory.CreateDirectory(cfgDir);
+                if (!File.Exists(dstCfg))
+                {
+                    File.Copy(srcCfg, dstCfg, true);
+                    Log("config created version=" + ver);
+                    return;
+                }
+                string dstText = File.ReadAllText(dstCfg, Encoding.UTF8);
+                Regex versionRegex = new Regex("(\"version\"\\s*:\\s*)\"[^\"]*\"");
+                string patched = versionRegex.IsMatch(dstText)
+                    ? versionRegex.Replace(dstText, "${1}\"" + ver + "\"", 1)
+                    : srcText;
+                if (!string.Equals(dstText, patched, StringComparison.Ordinal))
+                {
+                    File.WriteAllText(dstCfg, patched, new UTF8Encoding(false));
+                    Log("config version updated to " + ver + " (settings preserved)");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("config patch warning: " + ex.Message);
             }
         }
     }
