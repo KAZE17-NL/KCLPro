@@ -7,6 +7,6 @@
   "payloadSha256": "ca6d455fdb4e579dfff91d7be8e63dfee7c31b5ad99aca3b7583d44533f1b566",
   "payloadSize": 42052307,
   "installerUrl": "https://github.com/KAZE17-NL/KCLPro/releases/download/v1.3.4/KCLPro_Setup.exe",
-  "installerSha256": "980cd538ba0a019b2c264a1b0f0f910619b8917d726843d7da2490cae97dc3d2",
-  "installerSize": 42208064
+  "installerSha256": "9a4e69187854afa57bdb3f1a15703aab77ecfcee534305a6a6c0e74f2023b1c9",
+  "installerSize": 42209088
 }

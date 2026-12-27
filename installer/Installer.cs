@@ -6,6 +6,8 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -92,6 +94,27 @@ namespace KclProSetup
                         string parent = Path.GetDirectoryName(full);
                         if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
                         if (report != null) report((int)(done * 100L / Math.Max(1, files.Count)), "正在安装：" + rel);
+                        // 覆盖安装时保留已有配置，仅把版本号同步为新版本
+                        if (rel.Equals("PCL\\KCLPro.json", StringComparison.OrdinalIgnoreCase) && File.Exists(full))
+                        {
+                            try
+                            {
+                                string incoming;
+                                using (Stream es0 = e.Open())
+                                using (StreamReader sr = new StreamReader(es0, Encoding.UTF8))
+                                    incoming = sr.ReadToEnd();
+                                Match m = Regex.Match(incoming, "\"version\"\\s*:\\s*\"([^\"]*)\"");
+                                string oldText = File.ReadAllText(full, Encoding.UTF8);
+                                if (m.Success && Regex.IsMatch(oldText, "\"version\"\\s*:\\s*\"[^\"]*\""))
+                                {
+                                    string patched = Regex.Replace(oldText, "(\"version\"\\s*:\\s*)\"[^\"]*\"", "${1}\"" + m.Groups[1].Value + "\"");
+                                    File.WriteAllText(full, patched, new UTF8Encoding(false));
+                                    done++;
+                                    continue;
+                                }
+                            }
+                            catch { }
+                        }
                         using (Stream es = e.Open())
                         using (FileStream fs = new FileStream(full, FileMode.Create, FileAccess.Write, FileShare.None))
                             es.CopyTo(fs);
