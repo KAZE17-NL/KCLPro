@@ -56,7 +56,11 @@ internal static class KclAutoUpdate
 			try
 			{
 				Thread.Sleep(3500);
-				CheckInternal(false, false);
+				if (TryEnterBusy())
+				{
+					try { CheckInternal(false, false); }
+					finally { ExitBusy(); }
+				}
 			}
 			catch (Exception ex)
 			{
@@ -70,7 +74,7 @@ internal static class KclAutoUpdate
 
 	public static void CheckNow()
 	{
-		if (Interlocked.Exchange(ref _busy, 1) != 0)
+		if (!TryEnterBusy())
 		{
 			Toast("正在检查更新，请稍候…");
 			return;
@@ -79,7 +83,6 @@ internal static class KclAutoUpdate
 		{
 			try
 			{
-				_locked = true;
 				CheckInternal(true, true);
 			}
 			catch (Exception ex)
@@ -89,8 +92,7 @@ internal static class KclAutoUpdate
 			}
 			finally
 			{
-				_locked = false;
-				Interlocked.Exchange(ref _busy, 0);
+				ExitBusy();
 			}
 		});
 		t.IsBackground = true;
@@ -98,36 +100,18 @@ internal static class KclAutoUpdate
 		t.Start();
 	}
 
-	private static bool _locked;
-
 	private static bool TryEnterBusy()
 	{
-		if (Interlocked.Exchange(ref _busy, 1) != 0)
-		{
-			return false;
-		}
-		_locked = true;
-		return true;
+		return Interlocked.Exchange(ref _busy, 1) == 0;
 	}
 
 	private static void ExitBusy()
 	{
-		_locked = false;
 		Interlocked.Exchange(ref _busy, 0);
 	}
 
 	private static void CheckInternal(bool manual, bool force)
 	{
-		// Manual path already owns _busy; auto path acquires it here.
-		bool own = false;
-		if (!_locked)
-		{
-			if (!TryEnterBusy())
-			{
-				return;
-			}
-			own = true;
-		}
 		try
 		{
 			if (manual)
@@ -288,10 +272,6 @@ internal static class KclAutoUpdate
 			{
 				Toast("检查更新失败：" + ex.Message, true);
 			}
-		}
-		finally
-		{
-			if (own) ExitBusy();
 		}
 	}
 
