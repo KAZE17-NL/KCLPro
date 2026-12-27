@@ -389,6 +389,37 @@ internal static class KclAutoUpdate
 
 	private static string HttpGetString(string url, int timeoutMs)
 	{
+		// Prefer Windows built-in curl for the same redirect/proxy reliability as the payload download.
+		try
+		{
+			string curl = Path.Combine(Environment.SystemDirectory, "curl.exe");
+			if (!File.Exists(curl)) curl = "curl.exe";
+			int maxSec = Math.Max(5, timeoutMs / 1000);
+			string args = "--ssl-no-revoke -L --fail --silent --show-error --connect-timeout 10 --max-time " + maxSec + " \"" + url.Replace("\"", "%22") + "\"";
+			ProcessStartInfo psi = new ProcessStartInfo(curl, args)
+			{
+				UseShellExecute = false,
+				CreateNoWindow = true,
+				RedirectStandardOutput = true,
+				RedirectStandardError = false,
+				StandardOutputEncoding = Encoding.UTF8
+			};
+			using (Process p = Process.Start(psi))
+			{
+				string text = p.StandardOutput.ReadToEnd();
+				p.WaitForExit();
+				if (p.ExitCode == 0 && !string.IsNullOrEmpty(text))
+				{
+					return text;
+				}
+				Log("curl manifest fetch failed exit=" + p.ExitCode);
+			}
+		}
+		catch (Exception ex)
+		{
+			Log("curl manifest fetch unavailable: " + ex.Message);
+		}
+
 		ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
 		HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
 		req.UserAgent = "KCLPro-AutoUpdate/" + KclProTools.VersionText + " (" + Owner + "/" + Repo + ")";
