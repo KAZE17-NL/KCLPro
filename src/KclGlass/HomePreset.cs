@@ -401,7 +401,7 @@ namespace KclGlass
                 VerticalAlignment = VerticalAlignment.Top,
                 Child = new TextBlock
                 {
-                    Text = "V1.3.4",
+                    Text = "V1.3.5",
                     FontFamily = LatinFont, FontSize = 11, FontWeight = FontWeights.Bold,
                     Foreground = Brushes.White
                 }
@@ -411,7 +411,15 @@ namespace KclGlass
             head.Children.Add(ver);
             wrap.Children.Add(head);
 
-            wrap.Children.Add(BuildLogCard("V1.3.4", "本次更新 · 丝滑入场动画与全版本升级通道", Aqua, new[]
+            wrap.Children.Add(BuildLogCard("V1.3.5", "本次更新 · 左下角检查更新与下载确认", Aqua, new[]
+            {
+                new LogItem("左下角检查更新按钮", "工作台左侧栏底部新增常驻「检查更新」按钮：当前没有下载任务时，点击即向 GitHub 检查最新版本；已是最新则提示当前版本。"),
+                new LogItem("先询问再下载", "启动自动检测或手动检查发现新版本时，先弹出液态玻璃更新确认窗，展示版本号与更新内容；选「暂不更新」不会下载，选「立即下载」才开始，不再后台静默下载。"),
+                new LogItem("实时下载百分比", "用户确认下载后，左下角按钮实时显示「下载中 0%–100%」；下载支持断点续传与自动重试，校验 SHA-256 通过后提示关闭启动器即可自动覆盖更新。"),
+                new LogItem("配置无损保留", "更新仍完整保留主题、自定义主色、公告、壁纸与账号配置，覆盖安装后版本号同步为 V1.3.5。")
+            }));
+
+            wrap.Children.Add(BuildLogCard("V1.3.4", "往期更新 · 丝滑入场动画与全版本升级通道", Aqua, new[]
             {
                 new LogItem("丝滑启动入场", "主窗口自右侧平滑滑入居中，左侧保留 3 层半透明模糊玻璃拖影；落位后更新日志纵向裁切扫入，并带青白粉扫描线。"),
                 new LogItem("首帧完整渲染", "修复启动交接时的灰白空板：主窗在隐藏状态下完成首帧绘制后再滑入，启动窗关闭到滑入开始衔接约 42ms，异常时自动解除隐藏与残影。"),

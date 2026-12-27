@@ -39,6 +39,8 @@ namespace KclGlass
         private static DispatcherTimer _toastTimer;
         private static Border _currentToast;
         private static DispatcherTimer _firstRunTimer;
+        private static Border _updateBtn;
+        private static bool _updateSubscribed;
 
         public static bool IsOpen { get { return _overlay != null && _overlay.Visibility == Visibility.Visible; } }
         public static string ActiveKey { get { return _activeKey; } }
@@ -53,6 +55,12 @@ namespace KclGlass
             KclStore.ChangedHandler += OnConfigChanged;
             KclMotion.InstallGlobal();
             EnsureOverlay();
+            if (!_updateSubscribed)
+            {
+                _updateSubscribed = true;
+                try { KclAutoUpdate.Changed += OnAutoUpdateChanged; } catch { }
+            }
+            RefreshUpdateButton();
             try { HomePreset.Invalidate(); } catch { }
             try { TrayQuick.Ensure(win); } catch { }
             ScheduleFirstRun();
@@ -76,6 +84,30 @@ namespace KclGlass
             {
                 if (it.Label != null) it.Label.Text = KclL.T(it.Zh, it.En);
             }
+            RefreshUpdateButton();
+        }
+
+        private static void OnAutoUpdateChanged()
+        {
+            try
+            {
+                System.Windows.Application app = System.Windows.Application.Current;
+                if (app == null || app.Dispatcher == null) { RefreshUpdateButton(); return; }
+                if (app.Dispatcher.CheckAccess()) RefreshUpdateButton();
+                else app.Dispatcher.BeginInvoke(new Action(RefreshUpdateButton));
+            }
+            catch { }
+        }
+
+        private static void RefreshUpdateButton()
+        {
+            try
+            {
+                if (_updateBtn == null) return;
+                var label = _updateBtn.Child as TextBlock;
+                if (label != null) label.Text = KclAutoUpdate.GetButtonLabel();
+            }
+            catch { }
         }
 
         private static void ScheduleFirstRun()
@@ -199,6 +231,12 @@ namespace KclGlass
             Grid.SetColumn(langBtn, 1);
             langRow.Children.Add(langBtn);
             footer.Children.Add(langRow);
+            KclUi.AddGap(footer, 6);
+            _updateBtn = KclUi.Button(KclAutoUpdate.GetButtonLabel(), () => KclAutoUpdate.CheckNow(), false, 11.4);
+            _updateBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+            _updateBtn.Padding = new Thickness(12, 6, 12, 7);
+            _updateBtn.Tag = "KCL_UPDATE_BUTTON";
+            footer.Children.Add(_updateBtn);
             KclUi.AddGap(footer, 6);
             var closeBtn = KclUi.Button(KclL.T("返回启动器", "Back to Launcher"), Close, true, 11.6);
             closeBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -414,6 +452,104 @@ namespace KclGlass
         private static UIElement WrapScroll(UIElement content)
         {
             return content;
+        }
+
+        // ------------------------------------------------------------------ 更新确认弹窗
+
+        public static bool PromptUpdateDownload(string versionText, string currentVersion, string notes)
+        {
+            try
+            {
+                System.Windows.Application app = System.Windows.Application.Current;
+                if (app == null || app.Dispatcher == null) return false;
+                if (!app.Dispatcher.CheckAccess())
+                {
+                    return (bool)app.Dispatcher.Invoke(new Func<bool>(() => PromptUpdateDownload(versionText, currentVersion, notes)));
+                }
+                EnsureOverlay();
+                Window owner = MainWindow;
+                var win = new Window
+                {
+                    Width = 480,
+                    SizeToContent = SizeToContent.Height,
+                    WindowStyle = WindowStyle.None,
+                    AllowsTransparency = true,
+                    Background = Brushes.Transparent,
+                    ShowInTaskbar = false,
+                    ResizeMode = ResizeMode.NoResize,
+                    Topmost = true,
+                    WindowStartupLocation = (owner != null && owner.IsVisible) ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen
+                };
+                if (owner != null && owner.IsVisible) win.Owner = owner;
+
+                bool accepted = false;
+                var stack = new StackPanel();
+                stack.Children.Add(KclUi.Label(KclL.T("发现新版本 ", "New version available ") + versionText, 20, true));
+                var sub = KclUi.Label(KclL.T("当前版本 " + currentVersion + "  →  最新版本 " + versionText, "Current " + currentVersion + "  →  Latest " + versionText), 11.2, false, true);
+                sub.Margin = new Thickness(0, 4, 0, 0);
+                stack.Children.Add(sub);
+                KclUi.AddGap(stack, 10);
+
+                string noteBody = string.IsNullOrWhiteSpace(notes)
+                    ? KclL.T("发现新版本，是否立即下载更新？", "A new version is available. Download it now?")
+                    : notes.Trim();
+                var noteText = KclUi.Label(noteBody, 11.8, false, false);
+                noteText.LineHeight = 20;
+                var noteScroll = new ScrollViewer
+                {
+                    Content = noteText,
+                    MaxHeight = 178,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    Focusable = false
+                };
+                var noteBox = new Border
+                {
+                    Background = new SolidColorBrush(Color.FromArgb(0x38, 0x07, 0x0E, 0x1C)),
+                    CornerRadius = new CornerRadius(12),
+                    Padding = new Thickness(13, 10, 13, 10),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(0x48, 255, 255, 255)),
+                    BorderThickness = new Thickness(1),
+                    Child = noteScroll
+                };
+                stack.Children.Add(noteBox);
+                KclUi.AddGap(stack, 9);
+
+                var hint = KclUi.Label(KclL.T("点击下载后，左下角按钮会实时显示下载百分比；下载完成后关闭启动器即可自动安装，主题、壁纸与账号配置都会保留。", "After downloading starts, the bottom-left button shows progress; close the launcher to install automatically. Your settings are preserved."), 10.6, false, true);
+                stack.Children.Add(hint);
+                KclUi.AddGap(stack, 12);
+
+                var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+                var laterBtn = KclUi.Button(KclL.T("暂不更新", "Not now"), () => win.Close(), false, 12);
+                row.Children.Add(laterBtn);
+                var downloadBtn = KclUi.Button(KclL.T("立即下载", "Download"), () =>
+                {
+                    accepted = true;
+                    win.Close();
+                }, true, 12);
+                downloadBtn.Margin = new Thickness(8, 0, 0, 0);
+                row.Children.Add(downloadBtn);
+                stack.Children.Add(row);
+
+                var card = KclUi.GlassCard(stack, 22, new Thickness(22, 18, 22, 18), 0x98, 0x30, false);
+                card.Effect = new DropShadowEffect { BlurRadius = 34, ShadowDepth = 8, Opacity = 0.5, Color = Colors.Black };
+                win.Content = card;
+                win.KeyDown += (s, e) =>
+                {
+                    if (e.Key == Key.Escape)
+                    {
+                        e.Handled = true;
+                        win.Close();
+                    }
+                };
+                win.ShowDialog();
+                return accepted;
+            }
+            catch (Exception ex)
+            {
+                try { KclAutoUpdate.Log("prompt dialog failed: " + ex.Message); } catch { }
+                return false;
+            }
         }
 
         // ------------------------------------------------------------------ Toast

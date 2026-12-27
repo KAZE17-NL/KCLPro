@@ -13,12 +13,20 @@ using System.Windows;
 
 namespace KclGlass;
 
+internal enum AutoUpdatePhase
+{
+	Idle,
+	Checking,
+	Downloading,
+	Ready
+}
+
 /// <summary>
 /// GitHub release auto-updater for KCL PRO.
-/// Checks https://github.com/KAZE17-NL/KCLPro latest release manifest in the
-/// background on launch, downloads the new payload zip if needed, verifies its
-/// SHA-256, then starts KCLProUpdater.exe which waits for the launcher to exit
-/// and applies the update over the install directory.
+/// Checks the latest release manifest, asks the user before downloading, reports
+/// percentage progress to the bottom-left update button, verifies SHA-256, then
+/// starts KCLProUpdater.exe which waits for the launcher to exit and applies the
+/// update over the install directory while preserving user settings.
 /// </summary>
 internal static class KclAutoUpdate
 {
@@ -31,9 +39,24 @@ internal static class KclAutoUpdate
 		"https://raw.githubusercontent.com/" + Owner + "/" + Repo + "/main/update/manifest.json"
 	};
 
+	private static readonly object Sync = new object();
 	private static int _started;
 	private static int _busy;
-	private static int _lastCheckTick;
+	private static AutoUpdatePhase _phase = AutoUpdatePhase.Idle;
+	private static int _progress;
+	private static string _offeredVersion = "";
+
+	public static event Action Changed;
+
+	public static AutoUpdatePhase Phase
+	{
+		get { lock (Sync) { return _phase; } }
+	}
+
+	public static int Progress
+	{
+		get { lock (Sync) { return _progress; } }
+	}
 
 	public static string UpdateDir
 	{
@@ -42,6 +65,28 @@ internal static class KclAutoUpdate
 			string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KCLPro", "updates");
 			try { Directory.CreateDirectory(root); } catch { }
 			return root;
+		}
+	}
+
+	public static string GetButtonLabel()
+	{
+		AutoUpdatePhase phase;
+		int progress;
+		lock (Sync)
+		{
+			phase = _phase;
+			progress = _progress;
+		}
+		switch (phase)
+		{
+			case AutoUpdatePhase.Checking:
+				return KclL.T("检查更新中…", "Checking…");
+			case AutoUpdatePhase.Downloading:
+				return KclL.T("下载中 ", "Downloading ") + progress + "%";
+			case AutoUpdatePhase.Ready:
+				return KclL.T("下载完成 100%", "Downloaded 100%");
+			default:
+				return KclL.T("检查更新", "Check for Updates");
 		}
 	}
 
@@ -56,10 +101,27 @@ internal static class KclAutoUpdate
 			try
 			{
 				Thread.Sleep(3500);
-				if (TryEnterBusy())
+				if (!TryEnterBusy())
 				{
-					try { CheckInternal(false, false); }
-					finally { ExitBusy(); }
+					return;
+				}
+				SetPhase(AutoUpdatePhase.Checking, 0);
+				try
+				{
+					CheckInternal(false);
+				}
+				catch (Exception ex)
+				{
+					Log("auto check: " + ex.Message);
+				}
+				finally
+				{
+					AutoUpdatePhase phase = Phase;
+					if (phase == AutoUpdatePhase.Checking || phase == AutoUpdatePhase.Downloading)
+					{
+						SetPhase(AutoUpdatePhase.Idle, 0);
+					}
+					ExitBusy();
 				}
 			}
 			catch (Exception ex)
@@ -74,24 +136,47 @@ internal static class KclAutoUpdate
 
 	public static void CheckNow()
 	{
+		AutoUpdatePhase phase = Phase;
+		if (phase == AutoUpdatePhase.Checking)
+		{
+			Toast("正在检查更新，请稍候…");
+			return;
+		}
+		if (phase == AutoUpdatePhase.Downloading)
+		{
+			Toast("正在下载新版本 " + Progress + "%…");
+			return;
+		}
+		if (phase == AutoUpdatePhase.Ready)
+		{
+			Toast("新版本已下载完成，关闭启动器后会自动更新");
+			return;
+		}
 		if (!TryEnterBusy())
 		{
 			Toast("正在检查更新，请稍候…");
 			return;
 		}
+		SetPhase(AutoUpdatePhase.Checking, 0);
 		Thread t = new Thread(delegate()
 		{
 			try
 			{
-				CheckInternal(true, true);
+				CheckInternal(true);
 			}
 			catch (Exception ex)
 			{
 				Log("manual check: " + ex.Message);
+				SetPhase(AutoUpdatePhase.Idle, 0);
 				Toast("检查更新失败：" + ex.Message, true);
 			}
 			finally
 			{
+				AutoUpdatePhase currentPhase = Phase;
+				if (currentPhase == AutoUpdatePhase.Checking || currentPhase == AutoUpdatePhase.Downloading)
+				{
+					SetPhase(AutoUpdatePhase.Idle, 0);
+				}
 				ExitBusy();
 			}
 		});
@@ -110,14 +195,65 @@ internal static class KclAutoUpdate
 		Interlocked.Exchange(ref _busy, 0);
 	}
 
-	private static void CheckInternal(bool manual, bool force)
+	private static void SetPhase(AutoUpdatePhase phase, int progress)
 	{
+		lock (Sync)
+		{
+			_phase = phase;
+			_progress = progress;
+		}
+		NotifyChanged();
+	}
+
+	private static void SetProgress(int percent)
+	{
+		if (percent < 0) percent = 0;
+		if (percent > 99) percent = 99;
+		lock (Sync)
+		{
+			if (_phase != AutoUpdatePhase.Downloading || percent <= _progress)
+			{
+				return;
+			}
+			_progress = percent;
+		}
+		NotifyChanged();
+	}
+
+	private static void NotifyChanged()
+	{
+		Action handler = Changed;
+		if (handler == null) return;
 		try
 		{
-			if (manual)
+			Application app = Application.Current;
+			if (app != null && app.Dispatcher != null && !app.Dispatcher.CheckAccess())
 			{
-				Toast("正在从 GitHub 检查更新…");
+				app.Dispatcher.BeginInvoke(new Action(delegate()
+				{
+					try { handler(); }
+					catch { }
+				}));
+				return;
 			}
+			handler();
+		}
+		catch
+		{
+		}
+	}
+
+	private static void CheckInternal(bool manual)
+	{
+		string remoteVer;
+		string versionText;
+		string payloadUrl;
+		string sha;
+		string notes;
+		long totalSize;
+		string current = KclProTools.VersionText;
+		try
+		{
 			string json = null;
 			string lastErr = null;
 			string[] urls = ManifestUrls;
@@ -146,13 +282,12 @@ internal static class KclAutoUpdate
 				throw new Exception(string.IsNullOrEmpty(lastErr) ? "无法连接 GitHub" : lastErr);
 			}
 			Dictionary<string, object> manifest = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
-			string remoteVer = GetString(manifest, "version");
-			string versionText = GetString(manifest, "versionText");
+			remoteVer = GetString(manifest, "version");
+			versionText = GetString(manifest, "versionText");
 			if (string.IsNullOrEmpty(versionText))
 			{
 				versionText = remoteVer.StartsWith("V", StringComparison.OrdinalIgnoreCase) ? remoteVer : ("V" + remoteVer);
 			}
-			string current = KclProTools.VersionText;
 			if (string.IsNullOrEmpty(remoteVer))
 			{
 				throw new Exception("更新清单缺少 version");
@@ -160,29 +295,57 @@ internal static class KclAutoUpdate
 			if (!IsNewer(remoteVer, current))
 			{
 				Log("up to date current=" + current + " remote=" + remoteVer);
+				SetPhase(AutoUpdatePhase.Idle, 0);
 				if (manual)
 				{
 					Toast("当前已是最新版本 " + current + "（GitHub 已是最新）");
 				}
 				return;
 			}
-
-			string payloadUrl = GetString(manifest, "payloadUrl");
-			string sha = GetString(manifest, "payloadSha256");
-			string notes = GetString(manifest, "notes");
+			payloadUrl = GetString(manifest, "payloadUrl");
+			sha = GetString(manifest, "payloadSha256");
+			notes = GetString(manifest, "notes");
+			totalSize = 0L;
+			long.TryParse(GetString(manifest, "payloadSize"), NumberStyles.Integer, CultureInfo.InvariantCulture, out totalSize);
 			if (payloadUrl.Length == 0)
 			{
 				throw new Exception("更新清单缺少 payloadUrl");
 			}
+		}
+		catch (Exception ex)
+		{
+			Log("check failed: " + ex.Message);
+			SetPhase(AutoUpdatePhase.Idle, 0);
 			if (manual)
 			{
-				Toast("发现新版本 " + versionText + "，正在后台下载…");
+				Toast("检查更新失败：" + ex.Message, true);
 			}
-			else
-			{
-				Toast("发现新版本 " + versionText + "，正在后台自动更新…");
-			}
+			return;
+		}
 
+		// 发现新版本：先弹窗询问用户，绝不自动开始下载。
+		lock (Sync) { _offeredVersion = versionText; }
+		Log("update available current=" + current + " remote=" + remoteVer + " (" + versionText + ")");
+		bool accepted = false;
+		try
+		{
+			accepted = KclHub.PromptUpdateDownload(versionText, current, notes);
+		}
+		catch (Exception ex)
+		{
+			Log("update prompt failed: " + ex.Message);
+			accepted = false;
+		}
+		if (!accepted)
+		{
+			Log("update declined " + versionText);
+			SetPhase(AutoUpdatePhase.Idle, 0);
+			return;
+		}
+		Log("update accepted " + versionText + ", starting download");
+
+		try
+		{
 			string dir = UpdateDir;
 			string versionSafe = Regex.Replace(remoteVer, "[^0-9A-Za-z._-]", "_");
 			string zipPath = Path.Combine(dir, "KCLPro_payload_" + versionSafe + ".zip");
@@ -210,9 +373,17 @@ internal static class KclAutoUpdate
 			if (!haveZip)
 			{
 				string part = zipPath + ".part";
-				try { if (File.Exists(part)) File.Delete(part); } catch { }
 				Log("downloading payload " + payloadUrl + " -> " + zipPath);
-				DownloadFile(payloadUrl, part, null);
+				SetPhase(AutoUpdatePhase.Downloading, 0);
+				DownloadFile(payloadUrl, part, totalSize, delegate(long read, long total)
+				{
+					long size = total > 0 ? total : totalSize;
+					if (size > 0)
+					{
+						int pct = (int)Math.Floor(read * 100.0 / size);
+						SetProgress(pct);
+					}
+				});
 				if (sha.Length > 0)
 				{
 					string actual = Sha256File(part);
@@ -262,16 +433,15 @@ internal static class KclAutoUpdate
 				WorkingDirectory = dir
 			};
 			Process.Start(psi);
+			SetPhase(AutoUpdatePhase.Ready, 100);
 			Log("updater started for " + versionText + " (waiting for pid " + pid + ")");
 			Toast("新版本 " + versionText + " 已下载完成，关闭启动器后会自动更新");
 		}
 		catch (Exception ex)
 		{
-			Log("check failed: " + ex.Message);
-			if (manual)
-			{
-				Toast("检查更新失败：" + ex.Message, true);
-			}
+			Log("update download failed: " + ex.Message);
+			SetPhase(AutoUpdatePhase.Idle, 0);
+			Toast("更新下载失败：" + ex.Message, true);
 		}
 	}
 
@@ -415,84 +585,118 @@ internal static class KclAutoUpdate
 		}
 	}
 
-	private static void DownloadFile(string url, string dest, Action<long, long> progress)
+	private static void DownloadFile(string url, string dest, long expectedTotal, Action<long, long> progress)
 	{
 		string parent = Path.GetDirectoryName(dest);
 		if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
 
-		// 1) Use Windows built-in curl with our own attempt loop. Each attempt has a
-		// hard max-time so a stalled GitHub release-assets redirect is abandoned and
-		// retried quickly; -C - resumes partial data if the CDN is slow.
-		string curl = Path.Combine(Environment.SystemDirectory, "curl.exe");
-		if (!File.Exists(curl)) curl = "curl.exe";
-		int attempts = 12;
-		string lastErr = "";
-		bool curlAvailable = true;
-		for (int i = 1; i <= attempts; i++)
+		bool pumpStop = false;
+		Thread pump = null;
+		if (progress != null)
 		{
-			try
+			try { progress(0, expectedTotal); } catch { }
+			pump = new Thread(delegate()
 			{
-				bool resume = File.Exists(dest) && new FileInfo(dest).Length > 0;
-				string args = "--ssl-no-revoke -L --fail --silent --show-error --http1.1 --connect-timeout 15 --speed-limit 10240 --speed-time 15 --max-time 35"
-					+ (resume ? " -C -" : "")
-					+ " -o \"" + dest + "\" \"" + url.Replace("\"", "%22") + "\"";
-				ProcessStartInfo psi = new ProcessStartInfo(curl, args)
+				while (!pumpStop)
 				{
-					UseShellExecute = false,
-					CreateNoWindow = true,
-					RedirectStandardError = true,
-					RedirectStandardOutput = true
-				};
-				using (Process p = Process.Start(psi))
-				{
-					string err = p.StandardError.ReadToEnd();
-					p.WaitForExit();
-					long len = File.Exists(dest) ? new FileInfo(dest).Length : 0;
-					bool maybeComplete = p.ExitCode == 0 || p.ExitCode == 33 || (p.ExitCode == 22 && err != null && err.IndexOf("416", StringComparison.Ordinal) >= 0);
-					if (maybeComplete && len > 0)
+					try
 					{
-						Log("curl download ok " + len + " bytes (attempt " + i + "/" + attempts + ")");
-						return;
+						long len = File.Exists(dest) ? new FileInfo(dest).Length : 0L;
+						progress(len, expectedTotal > 0 ? expectedTotal : len);
 					}
-					lastErr = "exit=" + p.ExitCode + " " + (err ?? "").Trim();
-					Log("curl attempt " + i + "/" + attempts + " failed: " + lastErr);
+					catch { }
+					Thread.Sleep(160);
 				}
-			}
-			catch (Exception ex)
-			{
-				curlAvailable = false;
-				lastErr = ex.Message;
-				Log("curl download unavailable: " + ex.Message);
-				break;
-			}
-			Thread.Sleep(2000);
-		}
-		if (curlAvailable)
-		{
-			throw new Exception("后台下载失败（已重试 " + attempts + " 次）: " + lastErr);
+			});
+			pump.IsBackground = true;
+			pump.Name = "KclUpdateProgress";
+			pump.Start();
 		}
 
-		// 2) Fallback when curl.exe is unavailable: .NET Framework HttpWebRequest.
-		ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-		HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
-		req.UserAgent = "KCLPro-AutoUpdate/" + KclProTools.VersionText + " (" + Owner + "/" + Repo + ")";
-		req.Timeout = 60000;
-		req.ReadWriteTimeout = 120000;
-		req.AllowAutoRedirect = true;
-		req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
-		using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
-		using (Stream input = resp.GetResponseStream())
-		using (FileStream output = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None))
+		try
 		{
-			byte[] buffer = new byte[131072];
-			long total = resp.ContentLength;
-			long read = 0;
-			int n;
-			while ((n = input.Read(buffer, 0, buffer.Length)) > 0)
+			// 1) Use Windows built-in curl with our own attempt loop. Each attempt has a
+			// hard max-time so a stalled GitHub release-assets redirect is abandoned and
+			// retried quickly; -C - resumes partial data if the CDN is slow.
+			string curl = Path.Combine(Environment.SystemDirectory, "curl.exe");
+			if (!File.Exists(curl)) curl = "curl.exe";
+			int attempts = 12;
+			string lastErr = "";
+			bool curlAvailable = true;
+			for (int i = 1; i <= attempts; i++)
 			{
-				output.Write(buffer, 0, n);
-				read += n;
-				if (progress != null) progress(read, total);
+				try
+				{
+					bool resume = File.Exists(dest) && new FileInfo(dest).Length > 0;
+					string args = "--ssl-no-revoke -L --fail --silent --show-error --http1.1 --connect-timeout 15 --speed-limit 10240 --speed-time 15 --max-time 35"
+						+ (resume ? " -C -" : "")
+						+ " -o \"" + dest + "\" \"" + url.Replace("\"", "%22") + "\"";
+					ProcessStartInfo psi = new ProcessStartInfo(curl, args)
+					{
+						UseShellExecute = false,
+						CreateNoWindow = true,
+						RedirectStandardError = true,
+						RedirectStandardOutput = true
+					};
+					using (Process p = Process.Start(psi))
+					{
+						string err = p.StandardError.ReadToEnd();
+						p.WaitForExit();
+						long len = File.Exists(dest) ? new FileInfo(dest).Length : 0;
+						bool maybeComplete = p.ExitCode == 0 || p.ExitCode == 33 || (p.ExitCode == 22 && err != null && err.IndexOf("416", StringComparison.Ordinal) >= 0);
+						if (maybeComplete && len > 0)
+						{
+							Log("curl download ok " + len + " bytes (attempt " + i + "/" + attempts + ")");
+							return;
+						}
+						lastErr = "exit=" + p.ExitCode + " " + (err ?? "").Trim();
+						Log("curl attempt " + i + "/" + attempts + " failed: " + lastErr);
+					}
+				}
+				catch (Exception ex)
+				{
+					curlAvailable = false;
+					lastErr = ex.Message;
+					Log("curl download unavailable: " + ex.Message);
+					break;
+				}
+				Thread.Sleep(2000);
+			}
+			if (curlAvailable)
+			{
+				throw new Exception("后台下载失败（已重试 " + attempts + " 次）: " + lastErr);
+			}
+
+			// 2) Fallback when curl.exe is unavailable: .NET Framework HttpWebRequest.
+			ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+			HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+			req.UserAgent = "KCLPro-AutoUpdate/" + KclProTools.VersionText + " (" + Owner + "/" + Repo + ")";
+			req.Timeout = 60000;
+			req.ReadWriteTimeout = 120000;
+			req.AllowAutoRedirect = true;
+			req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+			using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+			using (Stream input = resp.GetResponseStream())
+			using (FileStream output = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None))
+			{
+				byte[] buffer = new byte[131072];
+				long total = resp.ContentLength > 0 ? resp.ContentLength : expectedTotal;
+				long read = 0;
+				int n;
+				while ((n = input.Read(buffer, 0, buffer.Length)) > 0)
+				{
+					output.Write(buffer, 0, n);
+					read += n;
+					if (progress != null) progress(read, total);
+				}
+			}
+		}
+		finally
+		{
+			pumpStop = true;
+			if (pump != null)
+			{
+				try { pump.Join(500); } catch { }
 			}
 		}
 	}

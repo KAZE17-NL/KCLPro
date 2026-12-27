@@ -80,10 +80,10 @@ internal static class KclProTools
 	{
 		get
 		{
-			string text = Read("version", "V1.3.4");
+			string text = Read("version", "V1.3.5");
 			if (string.IsNullOrWhiteSpace(text) || text == "V1.2.6" || text == "V1.2.7")
 			{
-				text = "V1.3.4";
+				text = "V1.3.5";
 			}
 			return text;
 		}
@@ -199,7 +199,7 @@ internal static class KclProTools
 					{ "creatorName", "KAZE17" },
 					{ "creatorInfo", "KCLPro二创者" },
 					{ "launcherName", "KCLPro" },
-					{ "version", "V1.3.4" },
+					{ "version", "V1.3.5" },
 					{ "announcement", "" },
 					{ "theme", "0" }
 				});
