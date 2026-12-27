@@ -440,39 +440,59 @@ internal static class KclAutoUpdate
 		string parent = Path.GetDirectoryName(dest);
 		if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
 
-		// 1) Use Windows built-in curl first. It follows GitHub's release-assets
-		// redirects reliably even when a local proxy / TUN or TLS revocation
-		// check makes .NET Framework HttpWebRequest stall.
-		try
+		// 1) Use Windows built-in curl with our own attempt loop. Each attempt has a
+		// hard max-time so a stalled GitHub release-assets redirect is abandoned and
+		// retried quickly; -C - resumes partial data if the CDN is slow.
+		string curl = Path.Combine(Environment.SystemDirectory, "curl.exe");
+		if (!File.Exists(curl)) curl = "curl.exe";
+		int attempts = 12;
+		string lastErr = "";
+		bool curlAvailable = true;
+		for (int i = 1; i <= attempts; i++)
 		{
-			string curl = Path.Combine(Environment.SystemDirectory, "curl.exe");
-			if (!File.Exists(curl)) curl = "curl.exe";
-			string args = "--ssl-no-revoke -L --fail --silent --show-error --http1.1 --connect-timeout 20 --speed-limit 10240 --speed-time 20 --retry 8 --retry-delay 3 --retry-all-errors --max-time 900 -o \"" + dest + "\" \"" + url.Replace("\"", "%22") + "\"";
-			ProcessStartInfo psi = new ProcessStartInfo(curl, args)
+			try
 			{
-				UseShellExecute = false,
-				CreateNoWindow = true,
-				RedirectStandardError = true,
-				RedirectStandardOutput = true
-			};
-			using (Process p = Process.Start(psi))
-			{
-				string err = p.StandardError.ReadToEnd();
-				p.WaitForExit();
-				if (p.ExitCode == 0 && File.Exists(dest) && new FileInfo(dest).Length > 0)
+				bool resume = File.Exists(dest) && new FileInfo(dest).Length > 0;
+				string args = "--ssl-no-revoke -L --fail --silent --show-error --http1.1 --connect-timeout 15 --speed-limit 10240 --speed-time 15 --max-time 35"
+					+ (resume ? " -C -" : "")
+					+ " -o \"" + dest + "\" \"" + url.Replace("\"", "%22") + "\"";
+				ProcessStartInfo psi = new ProcessStartInfo(curl, args)
 				{
-					Log("curl download ok " + new FileInfo(dest).Length + " bytes");
-					return;
+					UseShellExecute = false,
+					CreateNoWindow = true,
+					RedirectStandardError = true,
+					RedirectStandardOutput = true
+				};
+				using (Process p = Process.Start(psi))
+				{
+					string err = p.StandardError.ReadToEnd();
+					p.WaitForExit();
+					long len = File.Exists(dest) ? new FileInfo(dest).Length : 0;
+					bool maybeComplete = p.ExitCode == 0 || p.ExitCode == 33 || (p.ExitCode == 22 && err != null && err.IndexOf("416", StringComparison.Ordinal) >= 0);
+					if (maybeComplete && len > 0)
+					{
+						Log("curl download ok " + len + " bytes (attempt " + i + "/" + attempts + ")");
+						return;
+					}
+					lastErr = "exit=" + p.ExitCode + " " + (err ?? "").Trim();
+					Log("curl attempt " + i + "/" + attempts + " failed: " + lastErr);
 				}
-				Log("curl download failed exit=" + p.ExitCode + " " + (err ?? "").Trim());
 			}
+			catch (Exception ex)
+			{
+				curlAvailable = false;
+				lastErr = ex.Message;
+				Log("curl download unavailable: " + ex.Message);
+				break;
+			}
+			Thread.Sleep(2000);
 		}
-		catch (Exception ex)
+		if (curlAvailable)
 		{
-			Log("curl download unavailable: " + ex.Message);
+			throw new Exception("后台下载失败（已重试 " + attempts + " 次）: " + lastErr);
 		}
 
-		// 2) Fallback: .NET Framework HttpWebRequest.
+		// 2) Fallback when curl.exe is unavailable: .NET Framework HttpWebRequest.
 		ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
 		HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
 		req.UserAgent = "KCLPro-AutoUpdate/" + KclProTools.VersionText + " (" + Owner + "/" + Repo + ")";
