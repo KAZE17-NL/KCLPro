@@ -11,10 +11,39 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace KclGlass;
+
+/// <summary>PCL 原版下载页的地图子页（直接挂到 PanMainRight，使用 PCL 自己的 PageChange 动画）。</summary>
+public class MapDownloadPage : PCL.MyPageRight
+{
+    public PCL.MyScrollViewer ScrollHost { get; private set; }
+
+    public MapDownloadPage()
+    {
+        try
+        {
+            PanScroll = "Content";
+            var sv = new PCL.MyScrollViewer
+            {
+                Name = "Content",
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Top
+            };
+            ScrollHost = sv;
+            Child = sv;
+        }
+        catch (Exception ex)
+        {
+            Child = new TextBlock { Text = "地图页加载失败：" + ex.Message, Margin = new Thickness(20) };
+        }
+    }
+}
 
 /// <summary>
 /// 「下载 → 地图（实验）」：在 PCL 原版下载左侧菜单注入入口，
@@ -63,7 +92,7 @@ internal static class MapDownload
             };
             item.Click += delegate
             {
-                try { KclHub.Open("mapdownload"); } catch { }
+                try { OpenNativeMap(); } catch (Exception ex) { try { Boot.Log("map: open native: " + ex.Message); } catch { } }
             };
             pan.Children.Add(item);
             Boot.Log("map: download entry injected");
@@ -72,6 +101,99 @@ internal static class MapDownload
         {
             try { Boot.Log("map: inject download entry failed: " + ex.Message); } catch { }
         }
+    }
+
+    // ------------------------------------------------------------------ 原生下载右页承载
+
+    private static MapDownloadPage _nativePage;
+    private static PCL.MyScrollViewer _nativeScroll;
+
+    private static MapDownloadPage EnsureNativePage()
+    {
+        if (_nativePage != null) return _nativePage;
+        var page = new MapDownloadPage();
+        _nativePage = page;
+        _nativeScroll = page.ScrollHost;
+        return page;
+    }
+
+    private static void RefreshNativeMap(bool keepScroll = true)
+    {
+        try
+        {
+            EnsureNativePage();
+            if (_nativeScroll == null) return;
+            double off = keepScroll ? _nativeScroll.VerticalOffset : 0;
+            var sp = BuildStack();
+            _nativeScroll.Content = sp;
+            if (off > 0 && _nativePage != null)
+            {
+                _nativePage.Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    try { _nativeScroll.ScrollToVerticalOffset(off); } catch { }
+                }), DispatcherPriority.Background);
+            }
+        }
+        catch (Exception ex)
+        {
+            try { Boot.Log("map: refresh native failed: " + ex.Message); } catch { }
+        }
+    }
+
+    /// <summary>在 PCL 原版下载页（PanMainRight）内打开地图页面，复用原版切换动画，不进入 KCL 工作台。</summary>
+    private static void OpenNativeMap()
+    {
+        var page = EnsureNativePage();
+        RefreshNativeMap(false);
+        try
+        {
+            object frm = PCL.ModMain.FrmMain;
+            if (frm == null) return;
+            var panProp = frm.GetType().GetProperty("PanMainRight", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+            var pan = panProp != null ? panProp.GetValue(frm, null) as Border : null;
+            if (pan == null) return;
+            if (ReferenceEquals(pan.Child, page))
+            {
+                try { _nativeScroll.ScrollToVerticalOffset(0); } catch { }
+                return;
+            }
+            bool switched = false;
+            try
+            {
+                var run = typeof(PCL.PageDownloadLeft).GetMethod("PageChangeRun", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                if (run != null)
+                {
+                    run.Invoke(null, new object[] { page });
+                    switched = true;
+                }
+            }
+            catch (Exception ex) { try { Boot.Log("map: native PageChangeRun: " + ex.Message); } catch { } }
+            if (!switched)
+            {
+                try { pan.Child = page; page.PageOnEnter(); } catch { }
+            }
+            try { _nativeScroll.ScrollToVerticalOffset(0); } catch { }
+            try { Boot.Log("map: opened in native download page"); } catch { }
+        }
+        catch (Exception ex)
+        {
+            try { Boot.Log("map: open native failed: " + ex.Message); } catch { }
+        }
+    }
+
+    private static void NativeHint(string message, bool error = false)
+    {
+        try
+        {
+            var app = Application.Current;
+            if (app != null && app.Dispatcher != null && !app.Dispatcher.CheckAccess())
+            {
+                app.Dispatcher.BeginInvoke(new Action(delegate { NativeHint(message, error); }));
+                return;
+            }
+            PCL.ModMain.Hint(message ?? "", error ? PCL.ModMain.HintType.Red : PCL.ModMain.HintType.Blue, false);
+        }
+        catch { }
     }
 
     // ------------------------------------------------------------------ 搜索与文件数据
@@ -84,6 +206,7 @@ internal static class MapDownload
         public long Downloads;
         public string Categories = "";
         public string GameVersions = "";
+        public string LogoUrl = "";
     }
 
     internal class MapFileInfo
@@ -109,6 +232,7 @@ internal static class MapDownload
     private static string _error = "";
     private static string _message = "";
     private static long _expandedId;
+    private static long _viewProjectId;
     private static List<MapFileInfo> _files = new List<MapFileInfo>();
     private static bool _filesLoading;
     private static string _filesError = "";
@@ -147,6 +271,19 @@ internal static class MapDownload
         if (!d.TryGetValue(key, out v) || v == null) return 0;
         try { return Convert.ToInt64(v); } catch { return 0; }
     }
+    private static string ReadLogo(Dictionary<string, object> d)
+    {
+        try
+        {
+            var logo = AsDict(d != null && d.ContainsKey("logo") ? d["logo"] : null);
+            if (logo == null) return "";
+            string u = Str(logo, "thumbnailUrl");
+            if (string.IsNullOrEmpty(u)) u = Str(logo, "url");
+            return u ?? "";
+        }
+        catch { return ""; }
+    }
+
     private static string FmtCount(long n)
     {
         if (n >= 100000000L) return (n / 100000000.0).ToString("0.#") + "亿";
@@ -189,8 +326,10 @@ internal static class MapDownload
                         Name = Str(d, "name"),
                         Slug = Str(d, "slug"),
                         Summary = Str(d, "summary"),
-                        Downloads = Long(d, "downloadCount")
+                        Downloads = Long(d, "downloadCount"),
+                        LogoUrl = ReadLogo(d)
                     };
+                    if (string.IsNullOrEmpty(p.LogoUrl)) p.LogoUrl = "";
                     var cats = AsArr(d.ContainsKey("categories") ? d["categories"] : null);
                     if (cats != null)
                     {
@@ -322,314 +461,298 @@ internal static class MapDownload
     // ------------------------------------------------------------------ 页面
     public static UIElement Build()
     {
-        var sp = KclUi.PageStack();
-        sp.Children.Add(KclUi.Header(
-            KclL.T("地图下载（实验）", "Map Download (Experimental)"),
-            KclL.T("原版下载 → 地图（实验）· 从 CurseForge 地图库搜索并一键安装到当前版本存档", "Download → Maps (Experimental) · search CurseForge worlds and install into the selected instance")));
+        return KclUi.Scroll(BuildStack(), 10);
+    }
 
-        var notice = new StackPanel();
-        var pillRow = new StackPanel { Orientation = Orientation.Horizontal };
-        pillRow.Children.Add(KclUi.Pill(KclL.T("实验性功能", "Experimental"), KclUi.Warn, 10));
-        var note = KclUi.Label(KclL.T(" 地图下载仍处于实验阶段：数据来自 CurseForge Worlds，经社区镜像访问；安装时会自动识别压缩包内的 level.dat，若重名会自动追加序号，不会覆盖现有存档。", " Experimental: data comes from CurseForge Worlds via a community mirror. Installation detects level.dat inside the zip, renames on conflict and never overwrites existing saves."), 10.6, false, true);
-        note.VerticalAlignment = VerticalAlignment.Center;
-        note.Margin = new Thickness(6, 0, 0, 0);
-        pillRow.Children.Add(note);
-        notice.Children.Add(pillRow);
-        sp.Children.Add(KclUi.GlassCard(notice, 18, new Thickness(16, 10, 16, 10)));
+private const string DownloadIcon = "M448 96h128v448l160-160 90 90-314 314-314-314 90-90 160 160V96z";
+    private const string CloseIcon = "M810 274l-238 238 238 238-66 66-238-238-238 238-66-66 238-238-238-238 66-66 238 238 238-238z";
+    private const string PagerPrevIcon = "M650.752 278.357333l-241.322667 241.365334 241.322667 241.365333a42.666667 42.666667 0 1 1-60.330667 60.330667l-271.530666-271.530667a42.453333 42.453333 0 0 1-11.818667-22.613333l-0.597333-5.034667v-5.034667a42.496 42.496 0 0 1 12.416-27.648l271.530666-271.530666a42.666667 42.666667 0 0 1 60.330667 60.330666z";
+    private const string PagerNextIcon = "M404.309333 278.357333l241.322667 241.365334-241.322667 241.365333a42.666667 42.666667 0 1 0 60.330667 60.330667l271.530667-271.530667a42.453333 42.453333 0 0 0 11.818666-22.613333l0.597334-5.034667v-5.034667a42.496 42.496 0 0 0-12.416-27.648L464.64 218.026667a42.666667 42.666667 0 0 0-60.330667 60.330666z";
 
-        // 搜索区
-        var searchCard = new StackPanel();
-        var searchRow = new Grid();
-        searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var queryBox = KclUi.InputBox(_query, KclL.T("搜索地图名称 / 关键词，例如 OneBlock、冒险、城市", "Search maps, e.g. OneBlock, adventure, city"), false, double.NaN, 34);
-        var queryTb = FindBox(queryBox);
-        searchRow.Children.Add(queryBox);
-        Action doSearchUi = null;
-        var searchBtn = KclUi.Button(KclL.T("搜索", "Search"), () => { if (doSearchUi != null) doSearchUi(); }, true, 11.8, true);
-        searchBtn.VerticalAlignment = VerticalAlignment.Center;
-        searchBtn.Margin = new Thickness(8, 0, 0, 0);
-        Grid.SetColumn(searchBtn, 1);
-        searchRow.Children.Add(searchBtn);
-        searchCard.Children.Add(searchRow);
-
-        var filterRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-        filterRow.Children.Add(KclUi.Label(KclL.T("版本筛选", "Version"), 11, false, true));
-        var verBox = KclUi.InputBox(_version, "全部", false, 120, 30);
-        verBox.Margin = new Thickness(6, 0, 12, 0);
-        var verTb = FindBox(verBox);
-        filterRow.Children.Add(verBox);
-        string[] sortNames = new string[] { KclL.T("热门", "Popular"), KclL.T("下载最多", "Most downloaded"), KclL.T("最近更新", "Updated"), KclL.T("名称", "Name") };
-        for (int i = 0; i < sortNames.Length; i++)
+    private static StackPanel BuildStack()
+    {
+        var root = new StackPanel { Margin = new Thickness(25) };
+        if (_viewProjectId > 0)
         {
-            int si = i;
-            var sb = KclUi.Button(sortNames[i], () =>
+            var detail = _projects.FirstOrDefault(p => p.Id == _viewProjectId);
+            if (detail != null)
             {
-                _sort = si;
-                KclHub.Open("mapdownload", false, true);
-            }, false, 10.8, true);
-            if (si == _sort) sb.Background = new SolidColorBrush(Color.FromArgb(204, 45, 122, 238));
-            sb.Margin = new Thickness(0, 0, 6, 0);
-            filterRow.Children.Add(sb);
+                BuildDetailView(root, detail);
+                return root;
+            }
+            _viewProjectId = 0;
         }
-        searchCard.Children.Add(filterRow);
-        var statusLabel = KclUi.Label("", 10.6, false, true);
-        statusLabel.Margin = new Thickness(0, 6, 0, 0);
-        searchCard.Children.Add(statusLabel);
-        sp.Children.Add(KclUi.GlassCard(searchCard, 18, new Thickness(16, 12, 16, 12)));
+        BuildListView(root);
+        return root;
+    }
 
-        // 结果列表
-        var listHost = new StackPanel();
-        sp.Children.Add(listHost);
-
-        // 下载任务
-        var taskHost = new StackPanel();
-        var taskCard = new StackPanel();
-        taskCard.Children.Add(KclUi.Label(KclL.T("地图下载任务", "Map downloads"), 14, true));
-        taskCard.Children.Add(KclUi.Label(KclL.T("下载完成后自动解压到当前选中版本的 saves 目录；关闭页面后下载仍会继续。", "Downloads keep running in the background and are installed into the selected instance's saves folder automatically."), 10.4, false, true));
-        taskHost.Margin = new Thickness(0, 8, 0, 0);
-        taskCard.Children.Add(taskHost);
-        var taskCardGrid = KclUi.GlassCard(taskCard, 18, new Thickness(16, 12, 16, 12));
-        taskCardGrid.Margin = new Thickness(0, 10, 0, 0);
-        sp.Children.Add(taskCardGrid);
-
-        Action refreshTasks = null;
-        refreshTasks = () =>
+    // ------------------------------------------------------------------ 列表页（仿原版资源下载页）
+    private static void BuildListView(StackPanel root)
+    {
+        var searchCard = new PCL.MyCard
         {
-            var snapshot = MapDownloadService.Snapshot();
-            string key = "";
-            foreach (var t in snapshot) key += t.Id + ":" + t.Status + ":" + ((int)(t.Total > 0 ? t.Done * 100 / t.Total : 0)) + ":" + t.Error + ";";
-            if (taskHost.Tag as string == key) return;
-            taskHost.Tag = key;
-            taskHost.Children.Clear();
-            if (snapshot.Count == 0)
-            {
-                taskHost.Children.Add(KclUi.Label(KclL.T("暂无下载任务。点击地图文件右侧「下载并安装」即可开始。", "No downloads yet. Pick a map file and click Download & Install."), 11, false, true));
-                return;
-            }
-            foreach (var it in snapshot.ToList())
-            {
-                var item = it;
-                var row = new StackPanel { Margin = new Thickness(0, 5, 0, 5) };
-                var top = new Grid();
-                top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var nm = KclUi.Label(it.ModName + "  ·  " + it.FileName, 11.8, true, false, false);
-                nm.TextTrimming = TextTrimming.CharacterEllipsis;
-                top.Children.Add(nm);
-                string st = it.Status == "Queued" ? KclL.T("排队中", "Queued") : it.Status == "Downloading" ? KclL.T("下载中", "Downloading") : it.Status == "Installing" ? KclL.T("安装中", "Installing") : it.Status == "Done" ? KclL.T("已安装", "Installed") : it.Status == "Failed" ? KclL.T("失败", "Failed") : KclL.T("已取消", "Canceled");
-                Color sc = it.Status == "Done" ? KclUi.Good : it.Status == "Failed" ? KclUi.Bad : it.Status == "Canceled" ? KclUi.Warn : KclUi.Accent2;
-                var stl = KclUi.Label(st, 10.5, true);
-                stl.Foreground = new SolidColorBrush(sc);
-                Grid.SetColumn(stl, 1);
-                top.Children.Add(stl);
-                row.Children.Add(top);
-                double pct = it.Total > 0 ? Math.Min(100, it.Done * 100.0 / it.Total) : (it.Status == "Done" ? 100 : 0);
-                row.Children.Add(new ProgressBar { Height = 5, Minimum = 0, Maximum = 100, Value = pct, Margin = new Thickness(0, 4, 0, 4), Foreground = new SolidColorBrush(sc), Background = KclUi.B(0x30, 0xFF, 0xFF, 0xFF), BorderThickness = new Thickness(0) });
-                var bottom = new Grid();
-                bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                string detail = it.Status == "Done"
-                    ? KclL.T("已安装到：", "Installed to: ") + it.InstalledPath
-                    : KclL.T("已下载 ", "Downloaded ") + KclUtil.FmtBytes(it.Done) + (it.Total > 0 ? " / " + KclUtil.FmtBytes(it.Total) : "") + "  ·  " + pct.ToString("0") + "%" + (it.Status == "Downloading" && it.SpeedBps > 0 ? "  ·  " + KclUtil.FmtBytes(it.SpeedBps) + "/s" : "");
-                if (!string.IsNullOrEmpty(it.Error)) detail += "  ·  " + it.Error;
-                var dl = KclUi.Label(detail, 10.2, false, true, false);
-                dl.TextTrimming = TextTrimming.CharacterEllipsis;
-                bottom.Children.Add(dl);
-                var acts = new StackPanel { Orientation = Orientation.Horizontal };
-                if (it.Status == "Downloading" || it.Status == "Queued" || it.Status == "Installing")
-                    acts.Children.Add(KclUi.LinkButton(KclL.T("取消", "Cancel"), () => MapDownloadService.Cancel(item), 10.4));
-                if (it.Status == "Failed" || it.Status == "Canceled")
-                    acts.Children.Add(KclUi.LinkButton(KclL.T("重试", "Retry"), () => { MapDownloadService.Retry(item); }, 10.4));
-                if (it.Status == "Done" && !string.IsNullOrEmpty(it.InstalledPath))
-                    acts.Children.Add(KclUi.LinkButton(KclL.T("打开存档目录", "Open folder"), () => { try { KclUtil.OpenPath(Path.GetDirectoryName(it.InstalledPath)); } catch { } }, 10.4));
-                acts.Children.Add(KclUi.LinkButton(KclL.T("移除", "Remove"), () => { MapDownloadService.Remove(item); }, 10.4));
-                foreach (UIElement ch in acts.Children) if (ch is FrameworkElement fe) fe.Margin = new Thickness(8, 0, 0, 0);
-                Grid.SetColumn(acts, 1);
-                bottom.Children.Add(acts);
-                row.Children.Add(bottom);
-                taskHost.Children.Add(row);
-                taskHost.Children.Add(KclUi.Divider(3));
-            }
+            Title = KclL.T("地图（实验）", "Maps (Experimental)"),
+            Margin = new Thickness(0, 0, 0, 15),
+            UseAnimation = false
+        };
+        var body = new StackPanel { Margin = new Thickness(25, 40, 25, 15) };
+        body.Children.Add(new PCL.MyHint
+        {
+            Text = KclL.T("实验性功能：地图数据来自 CurseForge Worlds（经社区镜像访问）。安装时会自动识别压缩包内的 level.dat，若重名会自动追加序号，不会覆盖现有存档。", "Experimental: map data comes from CurseForge Worlds via a community mirror. Installation detects level.dat in the zip, renames on conflict and never overwrites existing saves."),
+            Theme = PCL.MyHint.Themes.Yellow,
+            Margin = new Thickness(0, 0, 0, 11)
+        });
+
+        var grid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.3, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(28) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(9) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(28) });
+
+        var nameLabel = new TextBlock { Text = KclL.T("名称", "Name"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 18, 0) };
+        grid.Children.Add(nameLabel);
+        var queryBox = new PCL.MyTextBox
+        {
+            Text = _query ?? "",
+            HintText = KclL.T("搜索地图名称 / 关键词，例如 OneBlock、冒险、城市", "Search maps, e.g. OneBlock, adventure, city"),
+            VerticalAlignment = VerticalAlignment.Stretch
+        };
+        Grid.SetColumn(queryBox, 1);
+        Grid.SetColumnSpan(queryBox, 3);
+        grid.Children.Add(queryBox);
+
+        var verLabel = new TextBlock { Text = KclL.T("版本", "Version"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 18, 0) };
+        Grid.SetRow(verLabel, 2);
+        grid.Children.Add(verLabel);
+        var verBox = new PCL.MyTextBox
+        {
+            Text = _version ?? "",
+            HintText = KclL.T("全部（可自行输入，如 1.21.1）", "All (e.g. 1.21.1)"),
+            VerticalAlignment = VerticalAlignment.Stretch
+        };
+        Grid.SetRow(verBox, 2);
+        Grid.SetColumn(verBox, 1);
+        grid.Children.Add(verBox);
+        var sortLabel = new TextBlock { Text = KclL.T("排序", "Sort"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18, 0, 18, 0) };
+        Grid.SetRow(sortLabel, 2);
+        Grid.SetColumn(sortLabel, 2);
+        grid.Children.Add(sortLabel);
+        var sortCombo = new PCL.MyComboBox { VerticalAlignment = VerticalAlignment.Stretch };
+        string[] sortNames = new string[] { KclL.T("热门", "Popular"), KclL.T("下载最多", "Most downloaded"), KclL.T("最近更新", "Updated"), KclL.T("名称", "Name") };
+        foreach (var sn in sortNames) sortCombo.Items.Add(new PCL.MyComboBoxItem { Content = sn });
+        if (_sort >= 0 && _sort < sortCombo.Items.Count) sortCombo.SelectedIndex = _sort;
+        Grid.SetRow(sortCombo, 2);
+        Grid.SetColumn(sortCombo, 3);
+        grid.Children.Add(sortCombo);
+        body.Children.Add(grid);
+
+        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Height = 35, Margin = new Thickness(0, 4, 0, 0) };
+        var statusLabel = new TextBlock
+        {
+            Text = "",
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(16, 0, 0, 0),
+            FontSize = 12,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        try { statusLabel.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrushGray3"); } catch { }
+
+        Action doSearchUi = null;
+        Action renderResults = null;
+        bool resetting = false;
+
+        var searchBtn = new PCL.MyButton
+        {
+            Text = KclL.T("搜索", "Search"),
+            MinWidth = 140,
+            Padding = new Thickness(13, 0, 13, 0),
+            Margin = new Thickness(0, 0, 20, 0),
+            ColorType = PCL.MyButton.ColorState.Highlight
+        };
+        searchBtn.Click += (s, e) => { if (doSearchUi != null) doSearchUi(); };
+        btnRow.Children.Add(searchBtn);
+
+        var resetBtn = new PCL.MyButton
+        {
+            Text = KclL.T("重置条件", "Reset"),
+            MinWidth = 140,
+            Padding = new Thickness(13, 0, 13, 0),
+            Margin = new Thickness(0, 0, 20, 0)
+        };
+        resetBtn.Click += (s, e) =>
+        {
+            _query = "";
+            _version = "";
+            _sort = 0;
+            try { queryBox.Text = ""; verBox.Text = ""; } catch { }
+            resetting = true;
+            try { sortCombo.SelectedIndex = 0; } catch { }
+            resetting = false;
+            if (doSearchUi != null) doSearchUi();
+        };
+        btnRow.Children.Add(resetBtn);
+        btnRow.Children.Add(statusLabel);
+        body.Children.Add(btnRow);
+        searchCard.Children.Add(body);
+        AddCardVeil(searchCard, 0x92);
+        root.Children.Add(searchCard);
+
+        // 下载任务卡片（没有任务时隐藏）
+        StackPanel taskHost;
+        Action refreshTasks;
+        var taskCard = MakeTaskCard(root, out taskHost, out refreshTasks);
+
+        var contentHost = new StackPanel();
+        root.Children.Add(contentHost);
+
+        sortCombo.SelectionChanged += (s, e) =>
+        {
+            if (resetting || sortCombo.SelectedIndex < 0) return;
+            _sort = sortCombo.SelectedIndex;
+            if (doSearchUi != null) doSearchUi();
+        };
+        KeyEventHandler enterSearch = (s, e) => { if (e.Key == Key.Enter && doSearchUi != null) { doSearchUi(); e.Handled = true; } };
+        queryBox.KeyDown += enterSearch;
+        verBox.KeyDown += enterSearch;
+
+        Action<string> updateStatus = delegate (string prefix)
+        {
+            if (statusLabel == null) return;
+            if (!string.IsNullOrEmpty(prefix)) { statusLabel.Text = prefix; return; }
+            statusLabel.Text = _loading
+                ? KclL.T("正在搜索…", "Searching…")
+                : (!string.IsNullOrEmpty(_error) ? KclL.T("加载失败：", "Load failed: ") + _error
+                    : KclL.T("共找到 ", "Found ") + _projects.Count + KclL.T(" 个地图", " maps"));
         };
 
-        Action renderList = null;
-        renderList = () =>
+        renderResults = () =>
         {
-            listHost.Children.Clear();
-            if (_loading)
+            contentHost.Children.Clear();
+            if (_loading && _projects.Count == 0)
             {
-                listHost.Children.Add(KclUi.Label(KclL.T("正在加载地图列表…", "Loading maps…"), 12, false, true));
+                contentHost.Children.Add(new PCL.MyHint
+                {
+                    Text = KclL.T("正在获取地图列表…", "Loading maps…"),
+                    Theme = PCL.MyHint.Themes.Blue,
+                    Margin = new Thickness(0, 0, 0, 15)
+                });
                 return;
             }
-            if (!string.IsNullOrEmpty(_error))
+            if (!string.IsNullOrEmpty(_error) && _projects.Count == 0)
             {
-                var er = new StackPanel();
-                er.Children.Add(KclUi.Label(KclL.T("加载失败：", "Load failed: ") + _error, 12, false, true));
-                er.Children.Add(KclUi.Button(KclL.T("重试", "Retry"), () => { DoSearch(_page); renderList(); }, true, 11.2, true));
-                listHost.Children.Add(KclUi.GlassCard(er, 16, new Thickness(14, 10, 14, 10)));
-                return;
-            }
-            if (!_loadedOnce)
-            {
-                listHost.Children.Add(KclUi.Label(KclL.T("输入关键词后点击搜索，或直接浏览当前热门地图。", "Type a keyword and press Search, or browse popular maps below."), 11.5, false, true));
+                contentHost.Children.Add(new PCL.MyHint
+                {
+                    Text = KclL.T("地图列表读取失败：", "Failed to load maps: ") + _error,
+                    Theme = PCL.MyHint.Themes.Red,
+                    Margin = new Thickness(0, 0, 0, 15)
+                });
                 return;
             }
             if (_projects.Count == 0)
             {
-                listHost.Children.Add(KclUi.Label(string.IsNullOrEmpty(_message) ? KclL.T("没有结果", "No results") : _message, 11.5, false, true));
+                contentHost.Children.Add(new PCL.MyHint
+                {
+                    Text = string.IsNullOrEmpty(_message) ? KclL.T("没有找到地图，换个关键词或清空版本筛选试试。", "No maps found. Try another keyword or clear the version filter.") : _message,
+                    Theme = PCL.MyHint.Themes.Yellow,
+                    Margin = new Thickness(0, 0, 0, 15)
+                });
                 return;
             }
-            int idx = 0;
-            foreach (var p in _projects.ToList())
+
+            var projectsCard = new PCL.MyCard { UseAnimation = false, Margin = new Thickness(0, 0, 0, 15) };
+            var projectsHost = new StackPanel { Margin = new Thickness(12) };
+            foreach (var proj in _projects.ToList())
             {
-                var proj = p;
-                if (idx++ >= 30) break;
-                var card = new StackPanel();
-                var head = new Grid();
-                head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var left = new StackPanel();
-                var nameRow = new StackPanel { Orientation = Orientation.Horizontal };
-                nameRow.Children.Add(KclUi.Label(proj.Name ?? "未命名地图", 13.5, true));
-                if (!string.IsNullOrEmpty(proj.Categories))
+                var pr = proj;
+                var item = new PCL.MyResourceItem
                 {
-                    var cat = KclUi.Label("  " + proj.Categories, 10.4, false, true);
-                    cat.VerticalAlignment = VerticalAlignment.Center;
-                    nameRow.Children.Add(cat);
-                }
-                left.Children.Add(nameRow);
-                string meta = KclL.T("下载 ", "Downloads ") + FmtCount(proj.Downloads);
-                if (!string.IsNullOrEmpty(proj.GameVersions)) meta += "  ·  " + KclL.T("支持版本 ", "Versions ") + proj.GameVersions;
-                var ml = KclUi.Label(meta, 10.3, false, true);
-                ml.Margin = new Thickness(0, 2, 0, 0);
-                left.Children.Add(ml);
-                var sum = KclUi.Label(proj.Summary ?? "", 11, false, true, true);
-                sum.Margin = new Thickness(0, 5, 0, 0);
-                sum.MaxHeight = 48;
-                sum.TextTrimming = TextTrimming.CharacterEllipsis;
-                left.Children.Add(sum);
-                head.Children.Add(left);
-                var btns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
-                var toggleLabel = _expandedId == proj.Id ? KclL.T("收起文件", "Hide files") : KclL.T("查看文件", "Files");
-                var toggle = KclUi.Button(toggleLabel, () =>
+                    Title = pr.Name ?? "",
+                    SubTitle = pr.Categories ?? "",
+                    Description = string.IsNullOrEmpty(pr.Summary) ? KclL.T("暂无简介", "No description") : pr.Summary,
+                    CanInteraction = true,
+                    Height = 64
+                };
+                ClearResourceItemClick(item);
+                try
                 {
-                    if (_expandedId == proj.Id)
+                    if (!string.IsNullOrEmpty(pr.GameVersions)) SetResourceText(item, "LabVersion", pr.GameVersions);
+                    SetResourceText(item, "LabDownload", FmtCount(pr.Downloads));
+                    SetResourceText(item, "LabSource", "CurseForge");
+                    if (!string.IsNullOrEmpty(pr.LogoUrl))
                     {
-                        _expandedId = 0;
-                        _files = new List<MapFileInfo>();
-                        _filesError = "";
-                        _filesDirty = false;
-                    }
-                    else
-                    {
-                        _expandedId = proj.Id;
-                        LoadFiles(proj.Id);
-                    }
-                    KclHub.Open("mapdownload", false, true);
-                }, _expandedId == proj.Id, 10.8, true);
-                btns.Children.Add(toggle);
-                var openLink = KclUi.LinkButton(KclL.T("网页 ↗", "Web ↗"), () =>
-                {
-                    try { Process.Start(new ProcessStartInfo("https://www.curseforge.com/minecraft/worlds/" + Uri.EscapeDataString(proj.Slug ?? "")) { UseShellExecute = true }); } catch { }
-                }, 10.4);
-                openLink.VerticalAlignment = VerticalAlignment.Center;
-                openLink.Margin = new Thickness(8, 0, 0, 0);
-                btns.Children.Add(openLink);
-                Grid.SetColumn(btns, 1);
-                head.Children.Add(btns);
-                card.Children.Add(head);
-
-                if (_expandedId == proj.Id)
-                {
-                    card.Children.Add(KclUi.Divider(6));
-                    if (_filesLoading)
-                    {
-                        card.Children.Add(KclUi.Label(KclL.T("正在读取地图文件列表…", "Loading files…"), 11, false, true));
-                    }
-                    else if (!string.IsNullOrEmpty(_filesError))
-                    {
-                        card.Children.Add(KclUi.Label(KclL.T("文件列表读取失败：", "Failed to load files: ") + _filesError, 11, false, true));
-                    }
-                    else if (_files.Count == 0)
-                    {
-                        card.Children.Add(KclUi.Label(KclL.T("这个地图暂时没有可下载的文件。", "No downloadable files for this map."), 11, false, true));
-                    }
-                    else
-                    {
-                        int shown = 0;
-                        foreach (var f in _files.ToList())
-                        {
-                            if (shown++ >= 12) break;
-                            var file = f;
-                            var frow = new Grid { Margin = new Thickness(0, 3, 0, 3) };
-                            frow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                            frow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                            var fl = new StackPanel();
-                            var fn = KclUi.Label(file.DisplayName, 11.8, true, false, false);
-                            fn.TextTrimming = TextTrimming.CharacterEllipsis;
-                            fl.Children.Add(fn);
-                            string fmeta = file.FileName + "  ·  " + KclUtil.FmtBytes(file.Length);
-                            if (!string.IsNullOrEmpty(file.GameVersions)) fmeta += "  ·  MC " + file.GameVersions;
-                            if (file.ReleaseType == 2) fmeta += "  ·  beta";
-                            else if (file.ReleaseType == 3) fmeta += "  ·  alpha";
-                            var fml = KclUi.Label(fmeta, 10.1, false, true, false);
-                            fml.TextTrimming = TextTrimming.CharacterEllipsis;
-                            fl.Children.Add(fml);
-                            frow.Children.Add(fl);
-                            var dlBtn = KclUi.Button(KclL.T("下载并安装", "Download & install"), () =>
-                            {
-                                if (string.IsNullOrEmpty(file.DownloadUrl))
-                                {
-                                    KclHub.ShowToast(KclL.T("该文件没有可用的下载地址", "No download URL for this file"), true);
-                                    return;
-                                }
-                                var inst = KclUtil.Selected;
-                                if (inst == null)
-                                {
-                                    KclHub.ShowToast(KclL.T("请先在「版本管理」选择一个游戏版本，再安装地图", "Select a game version first"), true);
-                                    return;
-                                }
-                                MapDownloadService.Start(proj.Name, file);
-                                KclHub.ShowToast(KclL.T("已开始下载地图：", "Map download started: ") + proj.Name);
-                            }, true, 10.8, true);
-                            dlBtn.VerticalAlignment = VerticalAlignment.Center;
-                            Grid.SetColumn(dlBtn, 1);
-                            frow.Children.Add(dlBtn);
-                            card.Children.Add(frow);
-                        }
-                        if (_files.Count > 12)
-                            card.Children.Add(KclUi.Label(KclL.T("仅显示前 12 个文件；可在网页查看全部版本。", "Showing first 12 files; open the web page for all versions."), 10.2, false, true));
+                        var logoProp = typeof(PCL.MyResourceItem).GetProperty("PathLogo", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                        var img = logoProp != null ? logoProp.GetValue(item, null) as Image : null;
+                        if (img != null) img.Source = new System.Windows.Media.Imaging.BitmapImage(new Uri(pr.LogoUrl));
                     }
                 }
-                var wrap = KclUi.GlassCard(card, 18, new Thickness(16, 12, 16, 12));
-                wrap.Margin = new Thickness(0, 0, 0, 10);
-                listHost.Children.Add(wrap);
+                catch { }
+                item.Click += (s, e) =>
+                {
+                    _viewProjectId = pr.Id;
+                    _expandedId = pr.Id;
+                    _files = new List<MapFileInfo>();
+                    _filesError = "";
+                    _filesDirty = false;
+                    LoadFiles(pr.Id);
+                    RefreshNativeMap(false);
+                };
+                projectsHost.Children.Add(item);
             }
+            projectsCard.Children.Add(projectsHost);
+            AddCardVeil(projectsCard, 0x98);
+            contentHost.Children.Add(projectsCard);
 
-            // 分页
-            var pager = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 8) };
-            var prev = KclUi.Button(KclL.T("上一页", "Prev"), () => { DoSearch(_page - 1); renderList(); }, false, 11, true);
-            prev.IsEnabled = _page > 0;
-            pager.Children.Add(prev);
-            var pageLbl = KclUi.Label(KclL.T(" 第 ", " Page ") + (_page + 1) + KclL.T(" 页 ", " "), 11, false, true);
-            pageLbl.VerticalAlignment = VerticalAlignment.Center;
-            pageLbl.Margin = new Thickness(10, 0, 10, 0);
-            pager.Children.Add(pageLbl);
-            var next = KclUi.Button(KclL.T("下一页", "Next"), () => { DoSearch(_page + 1); renderList(); }, false, 11, true);
-            pager.Children.Add(next);
-            listHost.Children.Add(pager);
+            // 分页（与原版资源页相同的箭头按钮）
+            var pageCard = new PCL.MyCard { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0), UseAnimation = false };
+            var pageRow = new StackPanel { Orientation = Orientation.Horizontal, Height = 23, Margin = new Thickness(10, 7, 10, 7) };
+            var prev = new PCL.MyIconButton
+            {
+                Logo = PagerPrevIcon,
+                Margin = new Thickness(0, 0, 5, 0),
+                IsEnabled = _page > 0,
+                Opacity = _page > 0 ? 1.0 : 0.2,
+                ToolTip = KclL.T("上一页", "Previous")
+            };
+            prev.Click += (s, e) => { if (_page > 0) { DoSearch(_page - 1); renderResults(); updateStatus(""); } };
+            pageRow.Children.Add(prev);
+            var pageLbl = new TextBlock
+            {
+                Text = (_page + 1).ToString(),
+                Margin = new Thickness(8, 0, 13, 0),
+                FontSize = 15,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            try { pageLbl.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrush3"); } catch { }
+            pageRow.Children.Add(pageLbl);
+            var next = new PCL.MyIconButton
+            {
+                Logo = PagerNextIcon,
+                Margin = new Thickness(0, 0, 30, 0),
+                IsEnabled = _projects.Count >= 20,
+                Opacity = _projects.Count >= 20 ? 1.0 : 0.2,
+                ToolTip = KclL.T("下一页", "Next")
+            };
+            next.Click += (s, e) => { if (_projects.Count >= 20) { DoSearch(_page + 1); renderResults(); updateStatus(""); } };
+            pageRow.Children.Add(next);
+            pageCard.Children.Add(pageRow);
+            AddCardVeil(pageCard, 0x78);
+            contentHost.Children.Add(pageCard);
         };
 
         doSearchUi = () =>
         {
-            if (queryTb != null) _query = (queryTb.Text ?? "").Trim();
-            if (verTb != null) _version = (verTb.Text ?? "").Trim();
+            try { _query = (queryBox.Text ?? "").Trim(); _version = (verBox.Text ?? "").Trim(); } catch { }
+            _viewProjectId = 0;
             _expandedId = 0;
             _files = new List<MapFileInfo>();
             _filesDirty = false;
-            renderList();
-            statusLabel.Text = KclL.T("正在搜索…", "Searching…");
+            _loading = true;
+            _error = "";
+            renderResults();
+            updateStatus("");
             Task.Run(() =>
             {
                 DoSearch(0);
@@ -639,8 +762,8 @@ internal static class MapDownload
                     {
                         try
                         {
-                            statusLabel.Text = _loading ? KclL.T("正在搜索…", "Searching…") : (string.IsNullOrEmpty(_error) ? KclL.T("共找到 ", "Found ") + _projects.Count + KclL.T(" 个地图", " maps") : KclL.T("加载失败：", "Load failed: ") + _error);
-                            renderList();
+                            updateStatus("");
+                            renderResults();
                             refreshTasks();
                         }
                         catch { }
@@ -654,7 +777,8 @@ internal static class MapDownload
         if (!_loadedOnce && !_loading)
         {
             _loading = true;
-            statusLabel.Text = KclL.T("正在加载热门地图…", "Loading popular maps…");
+            updateStatus("");
+            renderResults();
             Task.Run(() =>
             {
                 DoSearch(0);
@@ -664,8 +788,9 @@ internal static class MapDownload
                     {
                         try
                         {
-                            statusLabel.Text = string.IsNullOrEmpty(_error) ? KclL.T("共找到 ", "Found ") + _projects.Count + KclL.T(" 个地图", " maps") : KclL.T("加载失败：", "Load failed: ") + _error;
-                            renderList();
+                            updateStatus("");
+                            renderResults();
+                            refreshTasks();
                         }
                         catch { }
                     }));
@@ -675,30 +800,317 @@ internal static class MapDownload
         }
         else
         {
-            statusLabel.Text = _loading ? KclL.T("正在搜索…", "Searching…") : (string.IsNullOrEmpty(_error) ? KclL.T("共找到 ", "Found ") + _projects.Count + KclL.T(" 个地图", " maps") : KclL.T("加载失败：", "Load failed: ") + _error);
+            updateStatus("");
+            renderResults();
+            refreshTasks();
         }
-        renderList();
-        refreshTasks();
 
+        AttachRefreshTimer(root, taskCard, taskHost, refreshTasks);
+    }
+
+    // ------------------------------------------------------------------ 详情页（文件列表，仿原版资源详情页）
+    private static void BuildDetailView(StackPanel root, MapProject proj)
+    {
+        var introCard = new PCL.MyCard { Margin = new Thickness(0, 0, 0, 15), UseAnimation = false };
+        var intro = new StackPanel { Margin = new Thickness(22, 18, 22, 19) };
+        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Height = 35 };
+        var backBtn = new PCL.MyButton
+        {
+            Text = KclL.T("返回地图列表", "Back to Maps"),
+            MinWidth = 140,
+            Padding = new Thickness(13, 0, 13, 0),
+            Margin = new Thickness(0, 0, 20, 0),
+            ColorType = PCL.MyButton.ColorState.Highlight
+        };
+        backBtn.Click += (s, e) =>
+        {
+            _viewProjectId = 0;
+            _expandedId = 0;
+            _files = new List<MapFileInfo>();
+            _filesError = "";
+            _filesLoading = false;
+            _filesDirty = false;
+            RefreshNativeMap(false);
+        };
+        btnRow.Children.Add(backBtn);
+        var webBtn = new PCL.MyButton
+        {
+            Text = KclL.T("转到 CurseForge", "Open CurseForge"),
+            MinWidth = 140,
+            Padding = new Thickness(13, 0, 13, 0),
+            Margin = new Thickness(0, 0, 20, 0)
+        };
+        webBtn.Click += (s, e) =>
+        {
+            try { Process.Start(new ProcessStartInfo("https://www.curseforge.com/minecraft/worlds/" + Uri.EscapeDataString(proj.Slug ?? "")) { UseShellExecute = true }); } catch { }
+        };
+        btnRow.Children.Add(webBtn);
+        intro.Children.Add(btnRow);
+
+        var titleTb = new TextBlock { Text = proj.Name ?? "", FontSize = 18, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 14, 0, 0), TextWrapping = TextWrapping.Wrap };
+        try { titleTb.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrush1"); } catch { }
+        intro.Children.Add(titleTb);
+        var metaParts = new List<string>();
+        if (!string.IsNullOrEmpty(proj.Categories)) metaParts.Add(proj.Categories);
+        metaParts.Add(KclL.T("下载 ", "Downloads ") + FmtCount(proj.Downloads));
+        if (!string.IsNullOrEmpty(proj.GameVersions)) metaParts.Add(KclL.T("支持版本 ", "Versions ") + proj.GameVersions);
+        metaParts.Add("CurseForge Worlds");
+        var metaTb = new TextBlock { Text = string.Join("  ·  ", metaParts), FontSize = 12, Margin = new Thickness(0, 5, 0, 0), TextWrapping = TextWrapping.Wrap };
+        try { metaTb.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrushGray3"); } catch { }
+        intro.Children.Add(metaTb);
+        if (!string.IsNullOrEmpty(proj.Summary))
+        {
+            var descTb = new TextBlock { Text = proj.Summary, FontSize = 12.5, Margin = new Thickness(0, 7, 0, 0), TextWrapping = TextWrapping.Wrap, LineHeight = 19 };
+            try { descTb.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrushGray2"); } catch { }
+            intro.Children.Add(descTb);
+        }
+        introCard.Children.Add(intro);
+        AddCardVeil(introCard, 0x98);
+        root.Children.Add(introCard);
+
+        var filesCard = new PCL.MyCard
+        {
+            Margin = new Thickness(0, 0, 0, 15),
+            UseAnimation = false
+        };
+        var filesBody = new StackPanel { Margin = new Thickness(12) };
+        var filesHead = new TextBlock { Text = KclL.T("可用文件", "Available Files"), FontSize = 13, FontWeight = FontWeights.Bold, Margin = new Thickness(3, 2, 0, 9) };
+        try { filesHead.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrush1"); } catch { }
+        filesHead.Foreground = Brushes.White;
+        filesBody.Children.Add(filesHead);
+        if (_filesLoading)
+        {
+            filesBody.Children.Add(new PCL.MyHint
+            {
+                Text = KclL.T("正在获取文件列表…", "Loading files…"),
+                Theme = PCL.MyHint.Themes.Blue
+            });
+        }
+        else if (!string.IsNullOrEmpty(_filesError))
+        {
+            filesBody.Children.Add(new PCL.MyHint
+            {
+                Text = KclL.T("文件列表读取失败：", "Failed to load files: ") + _filesError,
+                Theme = PCL.MyHint.Themes.Red
+            });
+        }
+        else if (_files.Count == 0)
+        {
+            filesBody.Children.Add(new PCL.MyHint
+            {
+                Text = KclL.T("这个地图暂时没有可下载的文件。", "No downloadable files for this map."),
+                Theme = PCL.MyHint.Themes.Yellow
+            });
+        }
+        else
+        {
+            foreach (var ff in _files.ToList())
+            {
+                var f = ff;
+                var parts = new List<string>();
+                if (f.Length > 0) parts.Add(KclUtil.FmtBytes(f.Length));
+                if (!string.IsNullOrEmpty(f.GameVersions)) parts.Add(f.GameVersions);
+                if (!string.IsNullOrEmpty(f.Date))
+                {
+                    string ds = f.Date.Length >= 10 ? f.Date.Substring(0, 10) : f.Date;
+                    parts.Add(ds);
+                }
+                parts.Add(f.ReleaseType == 1 ? KclL.T("正式版", "Release") : f.ReleaseType == 2 ? KclL.T("测试版", "Beta") : f.ReleaseType == 3 ? KclL.T("历史版", "Old") : KclL.T("未知", "Unknown"));
+                var mi = new PCL.MyListItem
+                {
+                    Height = 42,
+                    Title = string.IsNullOrEmpty(f.DisplayName) ? f.FileName : f.DisplayName,
+                    Info = string.Join(" · ", parts),
+                    Type = PCL.MyListItem.CheckType.Clickable,
+                    Logo = MapLogo,
+                    LogoScale = 0.9
+                };
+                var dlBtn = new PCL.MyIconButton
+                {
+                    Logo = DownloadIcon,
+                    LogoScale = 0.9,
+                    ToolTip = KclL.T("下载并安装", "Download & Install")
+                };
+                dlBtn.Click += (s, e) => StartMapDownload(proj, f);
+                mi.Buttons = new PCL.MyIconButton[] { dlBtn };
+                mi.Click += (s, e) => StartMapDownload(proj, f);
+                var rowWrap = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+                rowWrap.Children.Add(new Border { CornerRadius = new CornerRadius(5), Background = new SolidColorBrush(Color.FromArgb(0x78, 0x0A, 0x14, 0x26)), IsHitTestVisible = false });
+                rowWrap.Children.Add(mi);
+                filesBody.Children.Add(rowWrap);
+            }
+        }
+        filesCard.Children.Add(filesBody);
+        AddCardVeil(filesCard, 0x98);
+        root.Children.Add(filesCard);
+
+        StackPanel taskHost;
+        Action refreshTasks;
+        var taskCard = MakeTaskCard(root, out taskHost, out refreshTasks);
+        refreshTasks();
+        AttachRefreshTimer(root, taskCard, taskHost, refreshTasks);
+    }
+
+    private static void StartMapDownload(MapProject proj, MapFileInfo file)
+    {
+        if (file == null || string.IsNullOrWhiteSpace(file.DownloadUrl))
+        {
+            NativeHint(KclL.T("该文件没有可用的下载地址", "No download URL for this file"), true);
+            return;
+        }
+        try
+        {
+            var inst = KclUtil.Selected;
+            if (inst == null)
+            {
+                NativeHint(KclL.T("请先在「版本管理」选择一个游戏版本，再安装地图", "Select a game version first"), true);
+                return;
+            }
+        }
+        catch { }
+        MapDownloadService.Start(proj.Name, file);
+        NativeHint(KclL.T("已开始下载地图：", "Map download started: ") + proj.Name);
+    }
+
+    // ------------------------------------------------------------------ 下载任务卡片与刷新
+    private static PCL.MyCard MakeTaskCard(StackPanel root, out StackPanel taskHost, out Action refreshTasks)
+    {
+        var taskCard = new PCL.MyCard
+        {
+            Title = KclL.T("下载任务", "Downloads"),
+            Margin = new Thickness(0, 0, 0, 15),
+            Visibility = Visibility.Collapsed,
+            UseAnimation = false
+        };
+        var host = new StackPanel { Margin = new Thickness(12) };
+        taskCard.Children.Add(host);
+        AddCardVeil(taskCard, 0x98);
+        root.Children.Add(taskCard);
+        taskHost = host;
+        var hostRef = host;
+        var cardRef = taskCard;
+        Action refresh = delegate
+        {
+            try
+            {
+                var snapshot = MapDownloadService.Snapshot();
+                string key = "";
+                foreach (var t in snapshot) key += t.Id + ":" + t.Status + ":" + ((int)(t.Total > 0 ? t.Done * 100 / t.Total : 0)) + ":" + t.Error + ";";
+                if ((hostRef.Tag as string) == key) return;
+                hostRef.Tag = key;
+                hostRef.Children.Clear();
+                if (snapshot.Count == 0)
+                {
+                    cardRef.Visibility = Visibility.Collapsed;
+                    return;
+                }
+                cardRef.Visibility = Visibility.Visible;
+                foreach (var it in snapshot.ToList())
+                {
+                    var task = it;
+                    string st = task.Status == "Queued" ? KclL.T("排队中", "Queued")
+                        : task.Status == "Downloading" ? KclL.T("下载中", "Downloading")
+                        : task.Status == "Installing" ? KclL.T("安装中", "Installing")
+                        : task.Status == "Done" ? KclL.T("已安装", "Installed")
+                        : task.Status == "Failed" ? KclL.T("失败", "Failed") : KclL.T("已取消", "Canceled");
+                    double pct = task.Total > 0 ? Math.Min(100, task.Done * 100.0 / task.Total) : (task.Status == "Done" ? 100 : 0);
+                    string info;
+                    if (task.Status == "Done")
+                        info = st + " · " + KclL.T("已安装到：", "Installed to: ") + (task.InstalledPath ?? "");
+                    else if (task.Status == "Failed")
+                        info = st + " · " + (task.Error ?? "");
+                    else
+                        info = st + " · " + pct.ToString("0") + "% · " + KclUtil.FmtBytes(task.Done) + (task.Total > 0 ? " / " + KclUtil.FmtBytes(task.Total) : "") + (task.Status == "Downloading" && task.SpeedBps > 0 ? " · " + KclUtil.FmtBytes(task.SpeedBps) + "/s" : "");
+                    var mi = new PCL.MyListItem
+                    {
+                        Height = 42,
+                        Title = (task.ModName ?? "") + " · " + (task.FileName ?? ""),
+                        Info = info,
+                        Type = PCL.MyListItem.CheckType.None,
+                        Logo = MapLogo,
+                        LogoScale = 0.9
+                    };
+                    if (task.Status == "Queued" || task.Status == "Downloading" || task.Status == "Installing")
+                    {
+                        var cancel = new PCL.MyIconButton
+                        {
+                            Logo = CloseIcon,
+                            LogoScale = 0.62,
+                            ToolTip = KclL.T("取消下载", "Cancel")
+                        };
+                        cancel.Click += (s, e) => { try { MapDownloadService.Cancel(task); } catch { } };
+                        mi.Buttons = new PCL.MyIconButton[] { cancel };
+                    }
+                    hostRef.Children.Add(mi);
+                }
+            }
+            catch { }
+        };
+        refreshTasks = refresh;
+        refresh();
+        return taskCard;
+    }
+
+    private static void AttachRefreshTimer(StackPanel root, PCL.MyCard taskCard, StackPanel taskHost, Action refreshTasks)
+    {
         var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(450) };
         timer.Tick += delegate
         {
             try
             {
                 refreshTasks();
-                if (_filesLoading || _filesDirty)
+                if (_filesDirty)
                 {
                     _filesDirty = false;
-                    KclHub.Open("mapdownload", false, true);
+                    RefreshNativeMap();
                 }
             }
             catch { }
         };
-        listHost.Loaded += delegate { try { timer.Start(); } catch { } };
-        listHost.Unloaded += delegate { try { timer.Stop(); } catch { } };
-        return KclUi.Scroll(sp, 10);
+        root.Loaded += delegate { try { timer.Start(); } catch { } };
+        root.Unloaded += delegate { try { timer.Stop(); } catch { } };
     }
 
+    private static void AddCardVeil(PCL.MyCard card, byte alpha = 0x78)
+    {
+        try
+        {
+            if (card == null) return;
+            var veil = new Border
+            {
+                CornerRadius = new CornerRadius(18),
+                Background = new SolidColorBrush(Color.FromArgb(alpha, 0x08, 0x12, 0x22)),
+                IsHitTestVisible = false,
+                // 必须带一个子元素：Boot.StyleMyCard 会把“无子元素的 Border”当成 PCL 的阴影层并隐藏
+                Child = new Grid { IsHitTestVisible = false }
+            };
+            int idx = card.Children.Count >= 2 ? 2 : card.Children.Count;
+            card.Children.Insert(idx, veil);
+        }
+        catch { }
+    }
+
+    private static void ClearResourceItemClick(PCL.MyResourceItem item)
+    {
+        try
+        {
+            var f = typeof(PCL.MyResourceItem).GetField("ClickEvent", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            // 事件底层字段是 ClickEvent，清掉 PCL 内置的“打开原版资源详情页”处理器，保留悬停动画
+            if (f != null) f.SetValue(item, null);
+        }
+        catch { }
+    }
+
+    private static void SetResourceText(PCL.MyResourceItem item, string propertyName, string value)
+    {
+        try
+        {
+            var prop = typeof(PCL.MyResourceItem).GetProperty(propertyName, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+            var tb = prop != null ? prop.GetValue(item, null) as TextBlock : null;
+            if (tb != null) tb.Text = value ?? "";
+        }
+        catch { }
+    }
     private static TextBox FindBox(DependencyObject root)
     {
         if (root == null) return null;
@@ -864,7 +1276,7 @@ internal static class MapDownload
                     task.InstalledPath = installed;
                     task.Status = "Done";
                     try { File.Delete(task.DestZip); } catch { }
-                    try { KclHub.ShowToast(KclL.T("地图已安装到存档：", "Map installed: ") + Path.GetFileName(installed)); } catch { }
+                    try { NativeHint(KclL.T("地图已安装到存档：", "Map installed: ") + Path.GetFileName(installed)); } catch { }
                 }
                 catch (OperationCanceledException)
                 {
