@@ -41,6 +41,8 @@ namespace KclGlass
         private static DispatcherTimer _firstRunTimer;
         private static Border _updateBtn;
         private static bool _updateSubscribed;
+        private static TextBox _navSearch;
+        private static TextBlock _navSearchHint;
 
         public static bool IsOpen { get { return _overlay != null && _overlay.Visibility == Visibility.Visible; } }
         public static string ActiveKey { get { return _activeKey; } }
@@ -196,6 +198,7 @@ namespace KclGlass
             AddNav(navStack, "java", "J", "Java 管理", "Java");
             AddNav(navStack, "world", "🗺", "存档地图", "World Map");
             AddNav(navStack, "saves", "▤", "世界与存档", "Worlds");
+			AddNav(navStack, "cloudbackup", "☁", "存档云备份", "Cloud Backup");
             AddNav(navStack, "seed", "✧", "种子探索", "Seeds");
             AddNav(navStack, "schematic", "◇", "投影预览", "Schematics");
             AddNav(navStack, "appearance", "◐", "壁纸与外观", "Wallpaper");
@@ -206,15 +209,124 @@ namespace KclGlass
             AddNav(navStack, "settings", "☰", "下载与设置", "Settings");
             AddNav(navStack, "onboarding", "✦", "新手引导", "Guide");
 
+            // 页面快捷搜索（Ctrl+K）
+            var searchHost = new Border
+            {
+                Width = 184,
+                Height = 31,
+                CornerRadius = new CornerRadius(10),
+                Background = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(4, 0, 4, 8),
+                Padding = new Thickness(9, 0, 7, 0)
+            };
+            var searchGrid = new Grid();
+            _navSearchHint = new TextBlock
+            {
+                Text = KclL.T("搜索页面…  Ctrl+K", "Search pages…  Ctrl+K"),
+                FontFamily = KclUi.Font,
+                FontSize = 10.8,
+                Foreground = new SolidColorBrush(Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF)),
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            _navSearch = new TextBox
+            {
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Foreground = Brushes.White,
+                CaretBrush = Brushes.White,
+                FontFamily = KclUi.Font,
+                FontSize = 11.2,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Padding = new Thickness(0),
+                Tag = "KCL_NAV_SEARCH"
+            };
+            _navSearch.TextChanged += (s, e) =>
+            {
+                try
+                {
+                    string q = (_navSearch.Text ?? "").Trim();
+                    if (_navSearchHint != null) _navSearchHint.Visibility = q.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+                    foreach (var it in NavItems)
+                    {
+                        bool show = q.Length == 0
+                            || (it.Zh ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0
+                            || (it.En ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0
+                            || (it.Key ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0;
+                        if (it.Host != null) it.Host.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                    }
+                }
+                catch { }
+            };
+            _navSearch.KeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Escape)
+                {
+                    _navSearch.Text = "";
+                    _navSearch.Focus();
+                    e.Handled = true;
+                }
+                else if (e.Key == Key.Enter)
+                {
+                    foreach (var it in NavItems)
+                    {
+                        if (it.Host != null && it.Host.Visibility == Visibility.Visible)
+                        {
+                            _navSearch.Text = "";
+                            Open(it.Key);
+                            e.Handled = true;
+                            break;
+                        }
+                    }
+                }
+            };
+            searchGrid.Children.Add(_navSearchHint);
+            searchGrid.Children.Add(_navSearch);
+            searchHost.Child = searchGrid;
+            var navWrap = new StackPanel();
+            navWrap.Children.Add(searchHost);
+            navWrap.Children.Add(navStack);
+
             _navScroll = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 Focusable = false,
-                Content = navStack
+                Content = navWrap
             };
             Grid.SetRow(_navScroll, 1);
             left.Children.Add(_navScroll);
+
+            // 全局 Ctrl+K 聚焦搜索（工作台未打开时先打开主页再聚焦）
+            try
+            {
+                var mainWin = Window.GetWindow(_panForm);
+                if (mainWin != null)
+                {
+                    mainWin.PreviewKeyDown += (s, e) =>
+                    {
+                        if (e.Key == Key.K && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+                        {
+                            e.Handled = true;
+                            if (_overlay == null || _overlay.Visibility != Visibility.Visible)
+                            {
+                                Open("overview");
+                                _panForm.Dispatcher.BeginInvoke(new Action(delegate
+                                {
+                                    try { if (_navSearch != null) { _navSearch.Focus(); _navSearch.SelectAll(); } } catch { }
+                                }), DispatcherPriority.ApplicationIdle);
+                            }
+                            else
+                            {
+                                try { if (_navSearch != null) { _navSearch.Focus(); _navSearch.SelectAll(); } } catch { }
+                            }
+                        }
+                    };
+                }
+            }
+            catch { }
 
             var footer = new StackPanel { Margin = new Thickness(10, 6, 8, 0) };
             var langRow = new Grid();
@@ -436,6 +548,7 @@ namespace KclGlass
                 case "java": return JavaPro.Build();
                 case "world": return MapPages.BuildWorld();
                 case "saves": return MapPages.BuildSaves();
+			case "cloudbackup": return CloudBackupPage.Build();
                 case "seed": return MapPages.BuildSeed();
                 case "schematic": return MapPages.BuildSchematics();
                 case "appearance": return ProPages.BuildAppearance();
@@ -444,6 +557,7 @@ namespace KclGlass
                 case "packs": return FeaturePages.BuildPacks();
                 case "experiments": return ProPages.BuildExperiments();
                 case "settings": return ProPages.BuildSettings();
+                case "mapdownload": return MapDownload.Build();
                 case "onboarding": return ProPages.BuildOnboarding();
                 default: return ProPages.BuildOverview();
             }
@@ -520,7 +634,14 @@ namespace KclGlass
                 KclUi.AddGap(stack, 12);
 
                 var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+                var skipBtn = KclUi.Button(KclL.T("跳过此版本", "Skip this version"), () =>
+                {
+                    try { KclStore.Set("SkippedUpdateVersion", KclAutoUpdate.NormalizeVersion(versionText)); } catch { }
+                    win.Close();
+                }, false, 12);
+                row.Children.Add(skipBtn);
                 var laterBtn = KclUi.Button(KclL.T("暂不更新", "Not now"), () => win.Close(), false, 12);
+                laterBtn.Margin = new Thickness(8, 0, 0, 0);
                 row.Children.Add(laterBtn);
                 var downloadBtn = KclUi.Button(KclL.T("立即下载", "Download"), () =>
                 {
@@ -578,6 +699,71 @@ namespace KclGlass
                 try { KclAutoUpdate.Log("prompt dialog failed: " + ex.Message); } catch { }
                 return false;
             }
+        }
+
+        // ------------------------------------------------------------------ 通用确认弹窗
+
+        public static bool Confirm(string title, string message, string okText = "确定", string cancelText = "取消")
+        {
+            try
+            {
+                System.Windows.Application app = System.Windows.Application.Current;
+                if (app == null || app.Dispatcher == null) return false;
+                if (!app.Dispatcher.CheckAccess())
+                    return (bool)app.Dispatcher.Invoke(new Func<bool>(() => Confirm(title, message, okText, cancelText)));
+                EnsureOverlay();
+                Window owner = MainWindow;
+                var win = new Window
+                {
+                    Width = 450,
+                    SizeToContent = SizeToContent.Height,
+                    WindowStyle = WindowStyle.None,
+                    AllowsTransparency = true,
+                    Background = Brushes.Transparent,
+                    ShowInTaskbar = false,
+                    ResizeMode = ResizeMode.NoResize,
+                    Topmost = true,
+                    WindowStartupLocation = (owner != null && owner.IsVisible) ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen
+                };
+                if (owner != null && owner.IsVisible) win.Owner = owner;
+                bool ok = false;
+                var stack = new StackPanel();
+                stack.Children.Add(KclUi.Label(title ?? "请确认", 19, true));
+                KclUi.AddGap(stack, 8);
+                var body = KclUi.Label(message ?? "", 12, false, false);
+                body.TextWrapping = TextWrapping.Wrap;
+                body.LineHeight = 20;
+                stack.Children.Add(body);
+                KclUi.AddGap(stack, 14);
+                var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+                row.Children.Add(KclUi.Button(cancelText ?? "取消", () => win.Close(), false, 12));
+                var okBtn = KclUi.Button(okText ?? "确定", () => { ok = true; win.Close(); }, true, 12);
+                okBtn.Margin = new Thickness(8, 0, 0, 0);
+                row.Children.Add(okBtn);
+                stack.Children.Add(row);
+                win.Content = new Border
+                {
+                    CornerRadius = new CornerRadius(20),
+                    Padding = new Thickness(22, 18, 22, 18),
+                    Background = new LinearGradientBrush
+                    {
+                        StartPoint = new Point(0, 0),
+                        EndPoint = new Point(1, 1),
+                        GradientStops =
+                        {
+                            new GradientStop(Color.FromArgb(0xF7, 0x0F, 0x1D, 0x38), 0.0),
+                            new GradientStop(Color.FromArgb(0xF7, 0x1C, 0x1B, 0x46), 1.0)
+                        }
+                    },
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF)),
+                    BorderThickness = new Thickness(1),
+                    Child = stack,
+                    Effect = new DropShadowEffect { BlurRadius = 34, ShadowDepth = 8, Opacity = 0.6, Color = Colors.Black }
+                };
+                win.ShowDialog();
+                return ok;
+            }
+            catch { return false; }
         }
 
         // ------------------------------------------------------------------ Toast

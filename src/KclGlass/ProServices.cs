@@ -1180,15 +1180,57 @@ namespace KclGlass
                     }
                     catch { }
                     AddText(za, "instance_prefs.json", KclStore.Serializer.Serialize(prefs));
+                    // 3.5) 可选：一并打包存档与 Mod（迁移包体积会明显增大）
+                    bool incSaves = false, incMods = false;
+                    try { incSaves = KclStore.GetBool("MigrateIncludeSaves", false); incMods = KclStore.GetBool("MigrateIncludeMods", false); } catch { }
+                    if (incSaves || incMods)
+                    {
+                        foreach (var inst in KclUtil.Instances())
+                        {
+                            try
+                            {
+                                string instBase = !string.IsNullOrEmpty(inst.PathIndie) ? inst.PathIndie : inst.PathVersion;
+                                if (string.IsNullOrEmpty(instBase)) continue;
+                                string safeInst = PackSafeName(inst.Name ?? "instance");
+                                if (incSaves)
+                                {
+                                    string saves = Path.Combine(instBase, "saves");
+                                    if (Directory.Exists(saves))
+                                        foreach (string wd in Directory.GetDirectories(saves))
+                                        {
+                                            if (!File.Exists(Path.Combine(wd, "level.dat"))) continue;
+                                            AddDir(za, wd, "payload/saves/" + safeInst + "/" + Path.GetFileName(wd));
+                                        }
+                                }
+                                if (incMods)
+                                {
+                                    string mods = Path.Combine(instBase, "mods");
+                                    if (Directory.Exists(mods))
+                                        foreach (string f in Directory.GetFiles(mods))
+                                        {
+                                            try
+                                            {
+                                                string ext = Path.GetExtension(f).ToLowerInvariant();
+                                                if (ext != ".jar" && ext != ".zip" && ext != ".disabled") continue;
+                                                if (new FileInfo(f).Length > 120L * 1024 * 1024) continue;
+                                                AddFile(za, f, "payload/mods/" + safeInst + "/" + Path.GetFileName(f));
+                                            }
+                                            catch { }
+                                        }
+                                }
+                            }
+                            catch { }
+                        }
+                    }
                     AddText(za, "README.txt",
                         "KCL PRO 一键迁移包\r\n" +
                         "====================\r\n" +
-                        "包含：KCL 扩展配置 config.json、KCLPro.json（主题/关于资料）、PCL\\Pictures 壁纸、每个实例的独立启动配置（内存/Java/JVM 参数/隔离/自动进服）。\r\n\r\n" +
+                        "包含：KCL 扩展配置 config.json、KCLPro.json（主题/关于资料）、PCL\\Pictures 壁纸、每个实例的独立启动配置（内存/Java/JVM 参数/隔离/自动进服）；如导出时勾选了「包含存档 / Mod」，还包含 payload\\saves 与 payload\\mods。\r\n\r\n" +
                         "使用方法：\r\n" +
                         "1. 在新电脑上安装并登录相同版本的 KCL PRO；\r\n" +
                         "2. 打开 KCL PRO 工作台 →「迁移与隔离」→「导入迁移包」，选择本 zip；\r\n" +
                         "3. 若新电脑的实例名/目录名相同，启动配置会自动套用；其余配置立即生效。\r\n\r\n" +
-                        "注意：本迁移包不包含游戏本体、存档和 Mod 文件；这些请复制 .minecraft 目录。\r\n");
+                        "注意：默认不包含游戏本体、存档和 Mod 文件（可在导出前勾选一并打包）；游戏本体请复制 .minecraft 目录。\r\n");
                     AddText(za, "manifest.json", KclStore.Serializer.Serialize(new Dictionary<string, object>
                     {
                         { "product", "KCL PRO" }, { "version", KclProTools.VersionText },
@@ -1255,8 +1297,41 @@ namespace KclGlass
                             using (var sr = new StreamReader(s, Encoding.UTF8, true))
                                 prefsRaw = sr.ReadToEnd();
                         }
+                        else if (rel.StartsWith("payload\\saves\\", StringComparison.OrdinalIgnoreCase) || rel.StartsWith("payload\\mods\\", StringComparison.OrdinalIgnoreCase))
+                        {
+                            try
+                            {
+                                string[] seg = rel.Split('\\');
+                                if (seg.Length >= 4)
+                                {
+                                    string kind = seg[1].ToLowerInvariant();
+                                    string instSeg = seg[2];
+                                    string rest = string.Join("\\", seg.Skip(3));
+                                    if (string.IsNullOrEmpty(rest)) continue;
+                                    var allInsts = KclUtil.Instances();
+                                    ModMinecraft.McInstance target = null;
+                                    foreach (var ins in allInsts)
+                                    {
+                                        if (string.Equals(PackSafeName(ins.Name ?? "instance"), instSeg, StringComparison.OrdinalIgnoreCase) ||
+                                            string.Equals(ins.Name ?? "", instSeg, StringComparison.OrdinalIgnoreCase)) { target = ins; break; }
+                                    }
+                                    if (target == null) target = KclUtil.Selected;
+                                    if (target == null) continue;
+                                    string targetBase = !string.IsNullOrEmpty(target.PathIndie) ? target.PathIndie : target.PathVersion;
+                                    if (string.IsNullOrEmpty(targetBase)) continue;
+                                    string sub = kind == "saves" ? "saves" : "mods";
+                                    string full = Path.GetFullPath(Path.Combine(targetBase, sub, rest));
+                                    string baseFull = Path.GetFullPath(targetBase).TrimEnd('\\') + "\\";
+                                    if (!full.StartsWith(baseFull, StringComparison.OrdinalIgnoreCase)) continue;
+                                    Directory.CreateDirectory(Path.GetDirectoryName(full));
+                                    e.ExtractToFile(full, true);
+                                }
+                            }
+                            catch { }
+                        }
                     }
                 }
+                WorldData.Invalidate();
 
                 // 套用实例配置
                 int applied = 0;
@@ -1307,6 +1382,36 @@ namespace KclGlass
                 return true;
             }
             catch (Exception ex) { error = ex.Message; return false; }
+        }
+
+        private static string PackSafeName(string s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return "instance";
+            var sb = new StringBuilder();
+            foreach (char c in s.Trim())
+            {
+                if (char.IsLetterOrDigit(c) || c == '_' || c == '-' || c == ' ') sb.Append(c);
+            }
+            return sb.Length == 0 ? "instance" : sb.ToString();
+        }
+
+        private static void AddDir(ZipArchive za, string dir, string entryPrefix)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+                foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+                {
+                    try
+                    {
+                        if (new FileInfo(f).Length > 200L * 1024 * 1024) continue;
+                        string rel = f.Substring(dir.Length).TrimStart('\\', '/').Replace('\\', '/');
+                        za.CreateEntryFromFile(f, entryPrefix.TrimEnd('/') + "/" + rel, CompressionLevel.Fastest);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
         }
 
         private static string ObjStr(Dictionary<string, object> d, string k)
@@ -1653,7 +1758,7 @@ namespace KclGlass
     /// </summary>
     internal static class MiniLaunchFloat
     {
-        private static Grid _host;
+        private static Grid _host, _panForm;
         private static Window _main;
         private static Border _ball, _ballDot, _panel, _cancelBtn;
         private static Image _icon;
@@ -1663,16 +1768,20 @@ namespace KclGlass
         private static Window _miniWin;
         private static TextBlock _miniPct, _miniTitle;
         private static bool _expanded;
+        private static double _floatX = double.NaN, _floatY = double.NaN;
+        private static bool _dragActive, _dragMoved;
+        private static Point _dragStartPoint, _dragStartPos;
 
         public static void Init(Grid panForm, Window main)
         {
             if (_host != null || panForm == null || main == null) return;
             _main = main;
+            _panForm = panForm;
             _host = new Grid
             {
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(0, 0, 22, 20),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0),
                 Width = 50, Height = 50,
                 Background = Brushes.Transparent
             };
@@ -1685,9 +1794,10 @@ namespace KclGlass
                 Background = new LinearGradientBrush(Color.FromArgb(0xE6, 0x0D, 0x22, 0x3C), Color.FromArgb(0xE6, 0x1A, 0x40, 0x6A), new Point(0, 0), new Point(1, 1)),
                 BorderBrush = new SolidColorBrush(Color.FromArgb(0xC8, 0xFF, 0xFF, 0xFF)),
                 BorderThickness = new Thickness(1.1),
-                Cursor = System.Windows.Input.Cursors.Hand,
-                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
-                ToolTip = KclL.T("KCL 迷你启动面板", "KCL mini launch panel")
+                Cursor = System.Windows.Input.Cursors.SizeAll,
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(1, 1, 0, 0),
+                ToolTip = KclL.T("KCL 迷你启动面板（可拖动，单击展开）", "KCL mini launch panel (drag to move, click to open)")
             };
             try { _ball.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 16, ShadowDepth = 3, Direction = 270, Opacity = 0.55, Color = Color.FromRgb(0x02, 0x06, 0x12) }; } catch { }
             var bg = new Grid();
@@ -1721,7 +1831,9 @@ namespace KclGlass
             };
             bg.Children.Add(_ballDot);
             _ball.Child = bg;
-            _ball.MouseLeftButtonUp += (s, e) => { e.Handled = true; TogglePanel(); };
+            _ball.MouseLeftButtonDown += OnFloatDragStart;
+            _ball.MouseMove += OnFloatDragMove;
+            _ball.MouseLeftButtonUp += OnFloatDragEnd;
             _host.Children.Add(_ball);
 
             // 展开面板
@@ -1773,6 +1885,44 @@ namespace KclGlass
             if (panForm.RowDefinitions.Count > 0) Grid.SetRowSpan(_host, panForm.RowDefinitions.Count);
             if (panForm.ColumnDefinitions.Count > 0) Grid.SetColumnSpan(_host, panForm.ColumnDefinitions.Count);
 
+            // 悬浮球位置：默认右上角，可拖动并记住位置（FloatPos="x,y"）
+            panForm.UpdateLayout();
+            double initW = panForm.ActualWidth > 20 ? panForm.ActualWidth : 980;
+            double initH = panForm.ActualHeight > 20 ? panForm.ActualHeight : 620;
+            bool restored = false;
+            string savedPos = KclStore.GetString("FloatPos", "");
+            if (!string.IsNullOrEmpty(savedPos))
+            {
+                string[] parts = savedPos.Split(',');
+                double sx, sy;
+                if (parts.Length == 2 &&
+                    double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out sx) &&
+                    double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out sy))
+                {
+                    _floatX = Math.Max(8, Math.Min(initW - 58, sx));
+                    _floatY = Math.Max(8, Math.Min(initH - 58, sy));
+                    restored = true;
+                }
+            }
+            if (!restored)
+            {
+                _floatX = Math.Max(8, initW - 50 - 24);
+                _floatY = 126; // 右上角、标题栏与版本徽章下方，避免遮挡版本号
+            }
+            ApplyFloatLayout(false);
+            panForm.SizeChanged += (s, e) =>
+            {
+                try
+                {
+                    if (_host == null || _panForm == null || double.IsNaN(_floatX)) return;
+                    double w = Math.Max(120, _panForm.ActualWidth), h = Math.Max(120, _panForm.ActualHeight);
+                    _floatX = Math.Max(8, Math.Min(w - 58, _floatX));
+                    _floatY = Math.Max(8, Math.Min(h - 58, _floatY));
+                    ApplyFloatLayout(_expanded);
+                }
+                catch { }
+            };
+
             _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(320) };
             _timer.Tick += (s, e) => Tick();
             _timer.Start();
@@ -1783,10 +1933,103 @@ namespace KclGlass
         private static void TogglePanel()
         {
             _expanded = !_expanded;
-            _panel.Visibility = _expanded ? Visibility.Visible : Visibility.Collapsed;
-            if (_expanded) { _host.Width = 292; _host.Height = 320; }
-            else { _host.Width = 50; _host.Height = 50; }
+            ApplyFloatLayout(_expanded);
             Tick();
+        }
+
+        /// <summary>把悬浮球与面板摆到宿主容器里：收起时球在 _floatX/_floatY，展开时按球所在角落自动向左/向右、向上/向下展开。</summary>
+        private static void ApplyFloatLayout(bool expanded)
+        {
+            if (_host == null || _ball == null || _panel == null || _panForm == null) return;
+            double pw = _panForm.ActualWidth > 20 ? _panForm.ActualWidth : 980;
+            double ph = _panForm.ActualHeight > 20 ? _panForm.ActualHeight : 620;
+            if (!expanded)
+            {
+                _host.Width = 50; _host.Height = 50;
+                _host.HorizontalAlignment = HorizontalAlignment.Left;
+                _host.VerticalAlignment = VerticalAlignment.Top;
+                _host.Margin = new Thickness(_floatX, _floatY, 0, 0);
+                _ball.HorizontalAlignment = HorizontalAlignment.Left;
+                _ball.VerticalAlignment = VerticalAlignment.Top;
+                _ball.Margin = new Thickness(1, 1, 0, 0);
+                _panel.Visibility = Visibility.Collapsed;
+                return;
+            }
+            const double PW = 292, PH = 320;
+            bool openLeft = _floatX + 25 > pw / 2.0;
+            bool openDown = _floatY + 25 < ph / 2.0;
+            double hx = openLeft ? _floatX - (PW - 50) : _floatX;
+            double hy = openDown ? _floatY : _floatY - (PH - 50);
+            hx = Math.Max(8, Math.Min(Math.Max(8, pw - PW - 8), hx));
+            hy = Math.Max(8, Math.Min(Math.Max(8, ph - PH - 8), hy));
+            _host.Width = PW; _host.Height = PH;
+            _host.HorizontalAlignment = HorizontalAlignment.Left;
+            _host.VerticalAlignment = VerticalAlignment.Top;
+            _host.Margin = new Thickness(hx, hy, 0, 0);
+            _ball.HorizontalAlignment = openLeft ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            _ball.VerticalAlignment = openDown ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+            _ball.Margin = new Thickness(openLeft ? 0 : 1, openDown ? 1 : 0, openLeft ? 1 : 0, openDown ? 0 : 1);
+            _panel.HorizontalAlignment = openLeft ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            _panel.VerticalAlignment = openDown ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+            _panel.Margin = openDown ? new Thickness(0, 58, 0, 0) : new Thickness(0, 0, 0, 58);
+            _panel.Visibility = Visibility.Visible;
+        }
+
+        private static void OnFloatDragStart(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            try
+            {
+                if (_expanded)
+                {
+                    _expanded = false;
+                    ApplyFloatLayout(false);
+                }
+                _dragActive = true;
+                _dragMoved = false;
+                _dragStartPoint = e.GetPosition(_panForm);
+                _dragStartPos = new Point(_floatX, _floatY);
+                _ball.CaptureMouse();
+                e.Handled = true;
+            }
+            catch { }
+        }
+
+        private static void OnFloatDragMove(object sender, System.Windows.Input.MouseEventArgs e)
+        {
+            if (!_dragActive || _ball == null || _panForm == null) return;
+            try
+            {
+                Point p = e.GetPosition(_panForm);
+                double dx = p.X - _dragStartPoint.X;
+                double dy = p.Y - _dragStartPoint.Y;
+                if (!_dragMoved && (Math.Abs(dx) + Math.Abs(dy)) < 4) return;
+                _dragMoved = true;
+                double pw = Math.Max(120, _panForm.ActualWidth), ph = Math.Max(120, _panForm.ActualHeight);
+                _floatX = Math.Max(8, Math.Min(pw - 58, _dragStartPos.X + dx));
+                _floatY = Math.Max(8, Math.Min(ph - 58, _dragStartPos.Y + dy));
+                ApplyFloatLayout(false);
+            }
+            catch { }
+        }
+
+        private static void OnFloatDragEnd(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            if (!_dragActive) return;
+            try
+            {
+                _dragActive = false;
+                _ball.ReleaseMouseCapture();
+                e.Handled = true;
+                if (_dragMoved)
+                {
+                    KclStore.Set("FloatPos", ((int)Math.Round(_floatX)) + "," + ((int)Math.Round(_floatY)));
+                }
+                else
+                {
+                    TogglePanel();
+                }
+            }
+            catch { }
         }
 
         private static void RestoreMain()

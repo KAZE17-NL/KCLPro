@@ -1,5 +1,5 @@
 param(
-    [string]$Version = 'V1.3.5',
+    [string]$Version = 'V1.3.6',
     [string]$CertSubject = 'KCL PRO'
 )
 $ErrorActionPreference = 'Stop'

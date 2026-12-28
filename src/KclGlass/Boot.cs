@@ -785,6 +785,15 @@ public static class Boot
 				case "PCL.PageDownloadResourceDetail":
 					ModDeps.HookDetailPage(frameworkElement);
 					break;
+				case "PCL.PageDownloadLeft":
+					MapDownload.HookDownloadLeft(frameworkElement);
+					break;
+				case "PCL.PageSpeedLeft":
+					DownloadTaskCenter.Hook(frameworkElement);
+					break;
+				case "PCL.PageSetupUI":
+					HomePreset.HookSetupPage(frameworkElement);
+					break;
 				case "PCL.PageLaunchLeft":
 					LaunchPopup.Hook(frameworkElement);
 					Skin3D.Hook(frameworkElement);
@@ -3383,6 +3392,14 @@ public static class Boot
 		catch (Exception ex17)
 		{
 			Log("hub init: " + ex17.Message);
+		}
+		try
+		{
+			MainTrayGuard.Install(w);
+		}
+		catch (Exception exTrayGuard)
+		{
+			Log("tray guard init: " + exTrayGuard.Message);
 		}
 		try
 		{

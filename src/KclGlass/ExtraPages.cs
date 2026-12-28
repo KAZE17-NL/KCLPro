@@ -162,7 +162,48 @@ namespace KclGlass
                 {
                     var upHead = KclUi.Label(modUpdates.Count > 0 ? KclL.T("Modrinth 发现 " + modUpdates.Count + " 个可更新 Mod", modUpdates.Count + " updates found on Modrinth") : (string.IsNullOrEmpty(modCheckMsg) ? KclL.T("联网检查：所有 Mod 已是最新（或未被 Modrinth 收录）", "All mods are up to date (or not on Modrinth)") : modCheckMsg), 12.2, true);
                     upHead.Margin = new Thickness(0, 12, 0, 4);
-                    modHost.Children.Add(upHead);
+                    if (modUpdates.Count > 0)
+                    {
+                        var upRow = new Grid { Margin = new Thickness(0, 12, 0, 4) };
+                        upRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        upRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        upHead.Margin = new Thickness(0);
+                        upHead.VerticalAlignment = VerticalAlignment.Center;
+                        upRow.Children.Add(upHead);
+                        var allBtn = KclUi.Button(KclL.T("全部更新（" + modUpdates.Count + "）", "Update all (" + modUpdates.Count + ")"), () =>
+                        {
+                            var items = modUpdates.ToList();
+                            if (items.Count == 0) return;
+                            KclHub.ShowToast(KclL.T("正在批量更新 " + items.Count + " 个 Mod…", "Updating " + items.Count + " mods…"));
+                            Task.Run(() =>
+                            {
+                                int ok = 0, fail = 0;
+                                foreach (var upd0 in items)
+                                {
+                                    try
+                                    {
+                                        string err0;
+                                        if (ModUpdater.DownloadAndInstall(upd0, out err0)) ok++; else fail++;
+                                    }
+                                    catch { fail++; }
+                                }
+                                RunOnUi(() =>
+                                {
+                                    KclHub.ShowToast(fail == 0
+                                        ? KclL.T("已全部更新 " + ok + " 个 Mod（重启游戏生效）", "Updated " + ok + " mods (restart game)")
+                                        : KclL.T("批量更新完成：成功 " + ok + " 个，失败 " + fail + " 个", "Batch update: " + ok + " ok, " + fail + " failed"), fail > 0);
+                                    if (checkUpdates != null) checkUpdates();
+                                });
+                            });
+                        }, true, 11.2, true);
+                        Grid.SetColumn(allBtn, 1);
+                        upRow.Children.Add(allBtn);
+                        modHost.Children.Add(upRow);
+                    }
+                    else
+                    {
+                        modHost.Children.Add(upHead);
+                    }
                     foreach (var u in modUpdates.ToList())
                     {
                         var upd = u;
@@ -983,8 +1024,11 @@ namespace KclGlass
             // 一键迁移包
             var pack = new StackPanel();
             pack.Children.Add(KclUi.Label(KclL.T("一键迁移到另一台电脑", "Migrate to another PC"), 15, true));
-            var pd = KclUi.Label(KclL.T("迁移包包含：KCL 扩展配置、主题与关于资料、PCL\\Pictures 壁纸、每个实例的独立启动参数（Java 模式/版本范围、内存档位、JVM 参数、版本隔离、自动进服与窗口标题）。不包含游戏本体、存档和 Mod 文件。", "Includes KCL config, theme/about data, wallpapers in PCL\\Pictures and per-instance launch settings. Game files, worlds and mods are not included."), 11, false, true);
-            pd.Margin = new Thickness(0, 4, 0, 9); pack.Children.Add(pd);
+            var pd = KclUi.Label(KclL.T("迁移包默认包含：KCL 扩展配置、主题与关于资料、PCL\\Pictures 壁纸、每个实例的独立启动参数（Java 模式/版本范围、内存档位、JVM 参数、版本隔离、自动进服与窗口标题）。可按需勾选一并打包存档与 Mod，游戏本体不包含。", "Includes KCL config, theme/about data, wallpapers and per-instance launch settings. Optionally include worlds and mods; game files are never included."), 11, false, true);
+            pd.Margin = new Thickness(0, 4, 0, 7); pack.Children.Add(pd);
+            pack.Children.Add(KclUi.SettingRow(KclL.T("包含存档文件", "Include worlds"), KclL.T("把各实例 saves 下的世界一并压缩进迁移包（体积较大，会上传全部世界文件）。", "Zip worlds from every instance saves folder (can be large)."), KclUi.Toggle(KclStore.GetBool("MigrateIncludeSaves", false), v => KclStore.Set("MigrateIncludeSaves", v))));
+            pack.Children.Add(KclUi.SettingRow(KclL.T("包含 Mod 文件", "Include mods"), KclL.T("把各实例 mods 下的 .jar 一并打包（单个超过 120MB 的跳过）。", "Zip .jar files from every instance mods folder (files >120MB skipped)."), KclUi.Toggle(KclStore.GetBool("MigrateIncludeMods", false), v => KclStore.Set("MigrateIncludeMods", v))));
+            KclUi.AddGap(pack, 4);
             var prow = new WrapPanel();
             prow.Children.Add(KclUi.Button(KclL.T("导出迁移包", "Export migration pack"), () => { try { MigrationPack.ExportInteractive(); } catch (Exception ex) { KclHub.ShowToast(ex.Message, true); } }, true, 12));
             prow.Children.Add(Margin(KclUi.Button(KclL.T("导入迁移包", "Import migration pack"), () => { try { MigrationPack.ImportInteractive(); } catch (Exception ex) { KclHub.ShowToast(ex.Message, true); } }, false, 12), 8));
@@ -1087,6 +1131,39 @@ namespace KclGlass
                 jvmTb.KeyDown += (s, e) => { if (e.Key == Key.Enter) { try { Settings.Set("VersionAdvanceJvm", (jvmTb.Text ?? "").Trim(), inst); KclMotion.Toast(KclL.T("JVM 参数已保存", "JVM args saved")); } catch { } } };
             }
             inf.Children.Add(KclUi.SettingRow(KclL.T("独立 JVM 参数", "Per-instance JVM args"), KclL.T("覆盖 PCL 的版本级高级 JVM 参数，留空表示使用 PCL 默认；写错参数可能导致无法启动。", "Overrides per-instance advanced JVM args; empty uses PCL defaults."), jvmBox));
+            if (jvmTb != null)
+            {
+                var presetRow = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+                var presetTitle = KclUi.Label(KclL.T("JVM 预设：", "Presets: "), 10.8, false, true);
+                presetTitle.VerticalAlignment = VerticalAlignment.Center;
+                presetTitle.Margin = new Thickness(0, 0, 4, 4);
+                presetRow.Children.Add(presetTitle);
+                string[][] presets = new string[][]
+                {
+                    new string[] { KclL.T("G1 均衡（推荐）", "G1 balanced (recommended)"), "-XX:+UseG1GC -XX:MaxGCPauseMillis=50" },
+                    new string[] { KclL.T("G1 低延迟", "G1 low pause"), "-XX:+UseG1GC -XX:MaxGCPauseMillis=30 -XX:G1HeapRegionSize=8M -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1ReservePercent=20 -XX:G1HeapWastePercent=5" },
+                    new string[] { KclL.T("ZGC（Java 21+）", "ZGC (Java 21+)"), "-XX:+UseZGC -XX:+ZGenerational" },
+                    new string[] { KclL.T("清空（默认）", "Clear (default)"), "" }
+                };
+                foreach (var pr in presets)
+                {
+                    string pName = pr[0], pArgs = pr[1];
+                    var pb = KclUi.Button(pName, () =>
+                    {
+                        try
+                        {
+                            jvmTb.Text = pArgs;
+                            Settings.Set("VersionAdvanceJvm", pArgs, inst);
+                            KclMotion.Toast(KclL.T("已应用 JVM 预设：", "JVM preset applied: ") + pName);
+                        }
+                        catch { }
+                    }, false, 10.6, true);
+                    pb.Margin = new Thickness(0, 0, 6, 4);
+                    pb.ToolTip = string.IsNullOrEmpty(pArgs) ? KclL.T("清空该实例的独立 JVM 参数", "Clear per-instance JVM args") : pArgs;
+                    presetRow.Children.Add(pb);
+                }
+                inf.Children.Add(presetRow);
+            }
 
             var saveRow = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
             saveRow.Children.Add(KclUi.Button(KclL.T("保存实例配置", "Save instance config"), () =>

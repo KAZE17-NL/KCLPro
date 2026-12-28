@@ -33,11 +33,101 @@ internal static class KclAutoUpdate
 	private const string Owner = "KAZE17-NL";
 	private const string Repo = "KCLPro";
 
-	private static readonly string[] ManifestUrls = new string[2]
+	private const string BetaManifestUrl = "https://raw.githubusercontent.com/" + Owner + "/" + Repo + "/main/update/manifest-beta.json";
+
+	private static string[] GetManifestUrls()
 	{
-		"https://github.com/" + Owner + "/" + Repo + "/releases/latest/download/manifest.json",
-		"https://raw.githubusercontent.com/" + Owner + "/" + Repo + "/main/update/manifest.json"
-	};
+		string stable = "https://github.com/" + Owner + "/" + Repo + "/releases/latest/download/manifest.json";
+		string main = "https://raw.githubusercontent.com/" + Owner + "/" + Repo + "/main/update/manifest.json";
+		bool beta = false;
+		try { beta = KclStore.GetBool("UpdateBeta", false); } catch { }
+		if (beta)
+		{
+			// 测试通道优先读取 beta 清单（可能指向预发布版本），没有时自动回落稳定清单
+			return new string[] { BetaManifestUrl, stable, main };
+		}
+		return new string[] { stable, main };
+	}
+
+	public static bool IsBetaChannel
+	{
+		get { try { return KclStore.GetBool("UpdateBeta", false); } catch { return false; } }
+	}
+
+	public static string LatestBackupDir()
+	{
+		try
+		{
+			string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KCLPro", "backup");
+			if (!Directory.Exists(root)) return "";
+			string[] dirs = Directory.GetDirectories(root);
+			Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
+			for (int i = dirs.Length - 1; i >= 0; i--)
+			{
+				if (File.Exists(Path.Combine(dirs[i], "KclGlass.dll"))) return dirs[i];
+			}
+		}
+		catch { }
+		return "";
+	}
+
+	public static bool RequestRollback()
+	{
+		try
+		{
+			string backup = LatestBackupDir();
+			if (string.IsNullOrEmpty(backup))
+			{
+				Toast("没有可用的更新备份，无法回滚", true);
+				return false;
+			}
+			string dir = UpdateDir;
+			string updater = EnsureUpdaterExe(dir);
+			if (string.IsNullOrEmpty(updater))
+			{
+				Toast("无法启动回滚程序", true);
+				return false;
+			}
+			string baseDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+			string exe = Path.Combine(baseDir, "Klain Craft Launcher.exe");
+			if (!File.Exists(exe)) exe = Process.GetCurrentProcess().MainModule.FileName;
+			int pid = Process.GetCurrentProcess().Id;
+			string args = "--pid " + pid
+				+ " --rollback \"" + backup + "\""
+				+ " --dir \"" + baseDir + "\""
+				+ " --exe \"" + exe + "\""
+				+ " --restart 1";
+			ProcessStartInfo psi = new ProcessStartInfo(updater, args)
+			{
+				UseShellExecute = false,
+				CreateNoWindow = true,
+				WindowStyle = ProcessWindowStyle.Hidden,
+				WorkingDirectory = dir
+			};
+			Process.Start(psi);
+			Log("rollback updater started backup=" + backup);
+			Toast("回滚已准备完成：关闭启动器后将恢复到备份版本并自动重启");
+			return true;
+		}
+		catch (Exception ex)
+		{
+			Log("rollback start failed: " + ex.Message);
+			Toast("回滚启动失败：" + ex.Message, true);
+			return false;
+		}
+	}
+
+	public static string NormalizeVersion(string s)
+	{
+		if (string.IsNullOrEmpty(s)) return "";
+		string t = s.Trim().TrimStart('v', 'V');
+		StringBuilder sb = new StringBuilder();
+		foreach (char c in t)
+		{
+			if (char.IsDigit(c) || c == '.') sb.Append(c);
+		}
+		return sb.ToString().Trim('.');
+	}
 
 	private static readonly object Sync = new object();
 	private static int _started;
@@ -256,7 +346,7 @@ internal static class KclAutoUpdate
 		{
 			string json = null;
 			string lastErr = null;
-			string[] urls = ManifestUrls;
+			string[] urls = GetManifestUrls();
 			string testManifest = Environment.GetEnvironmentVariable("KCLPRO_UPDATE_MANIFEST");
 			if (!string.IsNullOrWhiteSpace(testManifest))
 			{
@@ -307,6 +397,19 @@ internal static class KclAutoUpdate
 				}
 				return;
 			}
+			// 自动检查时尊重「跳过此版本」；手动检查仍提示，用户可在弹窗再次跳过
+			try
+			{
+				string skipped = KclStore.GetString("SkippedUpdateVersion", "");
+				if (!manual && !string.IsNullOrEmpty(skipped) &&
+					(NormalizeVersion(skipped) == NormalizeVersion(remoteVer) || NormalizeVersion(skipped) == NormalizeVersion(versionText)))
+				{
+					Log("update skipped by user: " + versionText);
+					SetPhase(AutoUpdatePhase.Idle, 0);
+					return;
+				}
+			}
+			catch { }
 			payloadUrl = GetString(manifest, "payloadUrl");
 			sha = GetString(manifest, "payloadSha256");
 			notes = GetString(manifest, "notes");

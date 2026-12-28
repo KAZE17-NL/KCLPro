@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Net;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
@@ -32,8 +34,15 @@ namespace KclGlass
         private static PerspectiveCamera _camera;
         private static Viewport3D _viewport;
         private static Model3DGroup _modelGroup;
+        private static Model3DGroup _headGroup;
         private static AxisAngleRotation3D _yawRotation;
+        private static AxisAngleRotation3D _headYawRotation;
+        private static AxisAngleRotation3D _headPitchRotation;
         private static TranslateTransform3D _bobTranslate;
+        private static double _headYaw;
+        private static double _headPitch;
+        private static DateTime _lastCapeFetchUtc = DateTime.MinValue;
+        private static string _lastCapeAlias = "";
         private static Rectangle _backGlass;
         private static Ellipse _glow;
         private static McPixelText _nameText;
@@ -257,15 +266,18 @@ namespace KclGlass
 
             DateTime stamp = DateTime.MinValue;
             try { stamp = File.GetLastWriteTimeUtc(filePath); } catch { }
-            string key = filePath + "|" + stamp.Ticks + "|" + playerName;
+            string capePath = ResolveCapePath(playerName);
+            DateTime capeStamp = DateTime.MinValue;
+            try { if (!string.IsNullOrEmpty(capePath)) capeStamp = File.GetLastWriteTimeUtc(capePath); } catch { }
+            string key = filePath + "|" + stamp.Ticks + "|" + playerName + "|" + (capePath ?? "") + "|" + capeStamp.Ticks;
             if (key != _builtKey)
             {
                 BitmapSource bmp = LoadBitmap(filePath);
                 if (bmp == null) return;
-                BuildModel(bmp);
+                BuildModel(bmp, capePath);
                 _builtKey = key;
                 _builtName = playerName;
-                Boot.Log("skin3d: model built file=" + filePath + " name=" + playerName + " tex=" + bmp.PixelWidth + "x" + bmp.PixelHeight);
+                Boot.Log("skin3d: model built file=" + filePath + " name=" + playerName + " tex=" + bmp.PixelWidth + "x" + bmp.PixelHeight + " cape=" + (capePath ?? "(none)"));
             }
             else if (_builtName != playerName)
             {
@@ -891,6 +903,28 @@ private static void EnsureViewer()
                     _yawCurrent += (target - _yawCurrent) * 0.12;
                     _yawRotation.Angle = _yawCurrent;
 
+                    // 头部跟随鼠标：相对视口中心的位置映射为偏航/俯仰角，平滑插值避免抖动
+                    try
+                    {
+                        if (_viewportHost != null && _headYawRotation != null && _headPitchRotation != null)
+                        {
+                            Point mp = Mouse.GetPosition(_viewportHost);
+                            double w = Math.Max(1.0, _viewportHost.ActualWidth);
+                            double h = Math.Max(1.0, _viewportHost.ActualHeight);
+                            double nx = (mp.X - w / 2.0) / (w / 2.0);
+                            double ny = (mp.Y - h / 2.0) / (h / 2.0);
+                            nx = Math.Max(-1.25, Math.Min(1.25, nx));
+                            ny = Math.Max(-1.25, Math.Min(1.25, ny));
+                            double targetHeadYaw = nx * 34.0;
+                            double targetHeadPitch = ny * 20.0;
+                            _headYaw += (targetHeadYaw - _headYaw) * 0.14;
+                            _headPitch += (targetHeadPitch - _headPitch) * 0.14;
+                            _headYawRotation.Angle = _headYaw;
+                            _headPitchRotation.Angle = _headPitch;
+                        }
+                    }
+                    catch { }
+
                     // 极轻微的上下呼吸，不改变模型位置感
                     double bob = Math.Sin(t * 1.35) * 0.10;
                     _currentOffsetY = bob;
@@ -1020,7 +1054,7 @@ private static void EnsureViewer()
 
         // ------------------------------------------------------------------ 3D 人形模型
 
-        private static void BuildModel(BitmapSource source)
+        private static void BuildModel(BitmapSource source, string capePath = null)
         {
             BitmapSource tex = UpscaleNearest(source, 8);
             if (tex == null) return;
@@ -1039,29 +1073,40 @@ private static void EnsureViewer()
             var mat = new DiffuseMaterial(brush);
             mat.Freeze();
 
-            var group = new Model3DGroup();
+            var bodyGroup = new Model3DGroup();
+            var headGroup = new Model3DGroup();
             bool legacy = source.PixelHeight < 64;
 
-            // —— 基础层：头 / 身体 / 手臂 / 腿（像素单位，脚底 y=0，头顶 y=32）——
-            AddBox(group, mat, 0, 28, 0, 8, 8, 8, 0, 0, 64);          // 头
-            AddBox(group, mat, 0, 18, 0, 8, 12, 4, 16, 16, 64);       // 身体
-            AddBox(group, mat, -6, 18, 0, 4, 12, 4, 40, 16, 64);      // 右臂（角色右手，画面左侧）
-            AddBox(group, mat, 6, 18, 0, 4, 12, 4, legacy ? 40 : 32, legacy ? 16 : 48, 64); // 左臂
-            AddBox(group, mat, -2, 6, 0, 4, 12, 4, 0, 16, 64);        // 右腿
-            AddBox(group, mat, 2, 6, 0, 4, 12, 4, legacy ? 0 : 16, legacy ? 16 : 48, 64);   // 左腿
+            // —— 头部单独成组，便于独立绕脖子转轴跟随鼠标；身体与四肢仍在 bodyGroup ——
+            AddBox(headGroup, mat, 0, 28, 0, 8, 8, 8, 0, 0, 64);          // 头
+            AddBox(bodyGroup, mat, 0, 18, 0, 8, 12, 4, 16, 16, 64);       // 身体
+            AddBox(bodyGroup, mat, -6, 18, 0, 4, 12, 4, 40, 16, 64);      // 右臂（角色右手，画面左侧）
+            AddBox(bodyGroup, mat, 6, 18, 0, 4, 12, 4, legacy ? 40 : 32, legacy ? 16 : 48, 64); // 左臂
+            AddBox(bodyGroup, mat, -2, 6, 0, 4, 12, 4, 0, 16, 64);        // 右腿
+            AddBox(bodyGroup, mat, 2, 6, 0, 4, 12, 4, legacy ? 0 : 16, legacy ? 16 : 48, 64);   // 左腿
 
             if (!legacy)
             {
                 // —— 外层（第二层）：帽子 / 外套 / 袖子 / 裤腿，略大于基础层 0.25 像素；UV 仍按原版 8/12/4 尺寸展开 ——
-                AddBox(group, mat, 0, 28, 0, 9, 9, 9, 32, 0, 64, 8, 8, 8);              // 帽子
-                AddBox(group, mat, 0, 18, 0, 8.5, 12.5, 4.5, 16, 32, 64, 8, 12, 4);     // 外套
-                AddBox(group, mat, -6, 18, 0, 4.5, 12.5, 4.5, 40, 32, 64, 4, 12, 4);    // 右袖
-                AddBox(group, mat, 6, 18, 0, 4.5, 12.5, 4.5, 48, 48, 64, 4, 12, 4);     // 左袖
-                AddBox(group, mat, -2, 6, 0, 4.5, 12.5, 4.5, 0, 32, 64, 4, 12, 4);      // 右裤腿
-                AddBox(group, mat, 2, 6, 0, 4.5, 12.5, 4.5, 0, 48, 64, 4, 12, 4);       // 左裤腿
+                AddBox(headGroup, mat, 0, 28, 0, 9, 9, 9, 32, 0, 64, 8, 8, 8);              // 帽子
+                AddBox(bodyGroup, mat, 0, 18, 0, 8.5, 12.5, 4.5, 16, 32, 64, 8, 12, 4);     // 外套
+                AddBox(bodyGroup, mat, -6, 18, 0, 4.5, 12.5, 4.5, 40, 32, 64, 4, 12, 4);    // 右袖
+                AddBox(bodyGroup, mat, 6, 18, 0, 4.5, 12.5, 4.5, 48, 48, 64, 4, 12, 4);     // 左袖
+                AddBox(bodyGroup, mat, -2, 6, 0, 4.5, 12.5, 4.5, 0, 32, 64, 4, 12, 4);      // 右裤腿
+                AddBox(bodyGroup, mat, 2, 6, 0, 4.5, 12.5, 4.5, 0, 48, 64, 4, 12, 4);       // 左裤腿
             }
-            group.Freeze();
-            _modelGroup = group;
+
+            // —— 披风：检测到当前披风（本地启用 / 正版披风 / PCL CustomCape.png）时挂在背后 ——
+            if (!string.IsNullOrEmpty(capePath))
+            {
+                try { AddCape(bodyGroup, capePath); }
+                catch (Exception ex) { Boot.Log("skin3d cape: " + ex.Message); }
+            }
+
+            headGroup.Freeze();
+            bodyGroup.Freeze();
+            _modelGroup = bodyGroup;
+            _headGroup = headGroup;
 
             _yawRotation = new AxisAngleRotation3D(new Vector3D(0, 1, 0), _yawCurrent);
             _bobTranslate = new TranslateTransform3D(0, _currentOffsetY, 0);
@@ -1069,7 +1114,15 @@ private static void EnsureViewer()
             transforms.Children.Add(new RotateTransform3D(_yawRotation, new Point3D(0, 16, 0)));
             transforms.Children.Add(_bobTranslate);
 
+            _headYawRotation = new AxisAngleRotation3D(new Vector3D(0, 1, 0), _headYaw);
+            _headPitchRotation = new AxisAngleRotation3D(new Vector3D(1, 0, 0), _headPitch);
+            var headTransforms = new Transform3DGroup();
+            headTransforms.Children.Add(new RotateTransform3D(_headYawRotation, new Point3D(0, 28.5, 0)));
+            headTransforms.Children.Add(new RotateTransform3D(_headPitchRotation, new Point3D(0, 28.5, 0)));
+
             var modelVisual = new ModelVisual3D { Content = _modelGroup, Transform = transforms };
+            // 头部视觉作为身体视觉的子节点，继承整体偏航与呼吸位移，再叠加自己的头颈旋转
+            modelVisual.Children.Add(new ModelVisual3D { Content = _headGroup, Transform = headTransforms });
             var lights = new Model3DGroup();
             lights.Children.Add(new AmbientLight(Color.FromRgb(196, 198, 210)));
             lights.Children.Add(new DirectionalLight(Color.FromRgb(120, 122, 134), new Vector3D(-0.25, -0.35, -1)));
@@ -1147,6 +1200,158 @@ private static void EnsureViewer()
             var gm = new GeometryModel3D(mesh, mat) { BackMaterial = mat };
             gm.Freeze();
             group.Children.Add(gm);
+        }
+
+        /// <summary>在角色背后挂一张 10×16 的披风面片，使用披风贴图左上角区域（兼容 64×32 / 22×17 贴图）。</summary>
+        private static void AddCape(Model3DGroup group, string capePath)
+        {
+            BitmapSource raw = LoadBitmap(capePath);
+            if (raw == null) return;
+            int w = Math.Max(1, raw.PixelWidth), h = Math.Max(1, raw.PixelHeight);
+            BitmapSource tex = UpscaleNearest(raw, 8) ?? raw;
+            double uMax = Math.Min(10.0, w) / w;
+            double vMax = Math.Min(16.0, h) / h;
+            var brush = new ImageBrush(tex)
+            {
+                Stretch = Stretch.Fill,
+                AlignmentX = AlignmentX.Left,
+                AlignmentY = AlignmentY.Top,
+                TileMode = TileMode.None,
+                ViewportUnits = BrushMappingMode.Absolute,
+                Viewport = new Rect(0, 0, 1, 1)
+            };
+            brush.Freeze();
+            var mat = new DiffuseMaterial(brush);
+            mat.Freeze();
+            double top = 25.0, bottom = 8.5, halfW = 5.0, zTop = -2.35, zBot = -3.1;
+            var mesh = new MeshGeometry3D
+            {
+                Positions = new Point3DCollection
+                {
+                    new Point3D(-halfW, top, zTop), new Point3D(halfW, top, zTop),
+                    new Point3D(halfW, bottom, zBot), new Point3D(-halfW, bottom, zBot)
+                },
+                TextureCoordinates = new PointCollection
+                {
+                    new Point(0, 0), new Point(uMax, 0), new Point(uMax, vMax), new Point(0, vMax)
+                },
+                TriangleIndices = new Int32Collection { 0, 1, 2, 0, 2, 3 }
+            };
+            mesh.Freeze();
+            var gm = new GeometryModel3D(mesh, mat) { BackMaterial = mat };
+            gm.Freeze();
+            group.Children.Add(gm);
+        }
+
+        /// <summary>
+        /// 检测当前披风：1) 本地披风库启用项；2) PCL CustomCape.png；3) 正版档案中 ACTIVE 披风（按需下载到披风库）；
+        /// 4) 若没有明确启用项但披风库里已有正版披风，则回退显示最近的一张。CapeVisible=false 时不显示。
+        /// </summary>
+        private static string ResolveCapePath(string playerName)
+        {
+            try
+            {
+                if (!KclStore.GetBool("CapeVisible", true)) return null;
+                string capeDir = Path.Combine(KclStore.DataDir, "capes");
+                string active = KclStore.GetString("ActiveCape", "");
+                if (!string.IsNullOrEmpty(active))
+                {
+                    string p = Path.Combine(capeDir, active);
+                    if (File.Exists(p)) return p;
+                }
+                string custom = Path.Combine(KclStore.PclDir, "CustomCape.png");
+                if (File.Exists(custom)) return custom;
+
+                // 读取 PCL 已登录正版档案（PCL 的 Settings 会处理注册表加密）
+                string profile = "";
+                try { profile = PCL.Settings.Get<string>("CacheMsV2ProfileJson") ?? ""; } catch { }
+                if (!string.IsNullOrEmpty(profile))
+                {
+                    var d = KclStore.Serializer.Deserialize<Dictionary<string, object>>(profile);
+                    object capesObj;
+                    if (d != null && d.TryGetValue("capes", out capesObj))
+                    {
+                        var arr = capesObj as object[];
+                        if (arr != null)
+                        {
+                            string alias = "", url = "";
+                            foreach (object o in arr)
+                            {
+                                var cm = o as Dictionary<string, object>;
+                                if (cm == null) continue;
+                                string st = cm.ContainsKey("state") ? Convert.ToString(cm["state"]) : "";
+                                string al = cm.ContainsKey("alias") ? Convert.ToString(cm["alias"]) : "";
+                                string u = cm.ContainsKey("url") ? Convert.ToString(cm["url"]) : "";
+                                if (string.Equals(st, "ACTIVE", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    alias = al; url = u; break;
+                                }
+                                if (string.IsNullOrEmpty(alias) && !string.IsNullOrEmpty(al)) { alias = al; url = u; }
+                            }
+                            if (!string.IsNullOrEmpty(alias))
+                            {
+                                string fn = "ms_" + SafeCapeName(alias) + ".png";
+                                string dest = Path.Combine(capeDir, fn);
+                                if (File.Exists(dest)) return dest;
+                                if (!string.IsNullOrEmpty(url)) TryDownloadCape(alias, url, dest);
+                                if (File.Exists(dest)) return dest;
+                            }
+                        }
+                    }
+                }
+                if (Directory.Exists(capeDir))
+                {
+                    var files = Directory.GetFiles(capeDir, "ms_*.png");
+                    if (files.Length > 0) return files.OrderByDescending(f => File.GetLastWriteTimeUtc(f)).First();
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static string SafeCapeName(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "official";
+            var sb = new System.Text.StringBuilder();
+            foreach (char c in s)
+                if (char.IsLetterOrDigit(c) || c == '_' || c == '-') sb.Append(c);
+            return sb.Length == 0 ? "official" : sb.ToString();
+        }
+
+        private static void TryDownloadCape(string alias, string url, string dest)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(url)) return;
+                if (string.Equals(_lastCapeAlias, alias, StringComparison.OrdinalIgnoreCase) &&
+                    (DateTime.UtcNow - _lastCapeFetchUtc).TotalSeconds < 25) return;
+                _lastCapeAlias = alias;
+                _lastCapeFetchUtc = DateTime.UtcNow;
+                string dir = Path.GetDirectoryName(dest);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.UserAgent = "KCLPro-Skin3D/1.0";
+                req.Timeout = 4000;
+                req.ReadWriteTimeout = 6000;
+                req.AllowAutoRedirect = true;
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                using (Stream s = resp.GetResponseStream())
+                using (FileStream fs = new FileStream(dest + ".tmp", FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    s.CopyTo(fs);
+                }
+                if (new FileInfo(dest + ".tmp").Length > 100)
+                {
+                    if (File.Exists(dest)) File.Delete(dest);
+                    File.Move(dest + ".tmp", dest);
+                }
+                else
+                {
+                    try { File.Delete(dest + ".tmp"); } catch { }
+                }
+            }
+            catch (Exception ex) { Boot.Log("skin3d cape download: " + ex.Message); }
         }
 
         /// <summary>把 64x64 像素皮肤按最近邻放大到 512x512，3D 贴图采样后仍保持像素风硬边，不糊成一团。</summary>

@@ -1650,6 +1650,55 @@ internal static class ProPages
 		})));
 		stackPanel.Children.Add(KclUi.GlassCard(stackPanel2, 20.0, new Thickness(18.0, 14.0, 18.0, 14.0)));
 		KclUi.AddGap(stackPanel, 12.0);
+		StackPanel updPanel = new StackPanel();
+		updPanel.Children.Add(KclUi.Label(KclL.T("启动器更新与回滚", "Launcher Updates & Rollback"), 15.0, bold: true));
+		KclUi.AddGap(updPanel, 6.0);
+		updPanel.Children.Add(KclUi.SettingRow(KclL.T("测试版更新通道（Beta）", "Beta update channel"), KclL.T("开启后优先检查测试清单（预发布版本），关闭仅接收正式版更新；更新在关闭启动器后自动应用并保留配置。", "Prefer beta manifests; stable only when off. Updates apply on exit and keep settings."), KclUi.Toggle(KclAutoUpdate.IsBetaChannel, delegate(bool v)
+		{
+			KclStore.Set("UpdateBeta", v);
+			KclMotion.Toast(v ? KclL.T("已切换到测试版更新通道", "Beta channel enabled") : KclL.T("已切换到稳定版更新通道", "Stable channel enabled"));
+		})));
+		string skippedVer = KclStore.GetString("SkippedUpdateVersion", "");
+		if (!string.IsNullOrEmpty(skippedVer))
+		{
+			WrapPanel skipRow = new WrapPanel();
+			TextBlock skipLbl = KclUi.Label(KclL.T("已跳过版本：V", "Skipped version: V") + skippedVer, 11.6, false, true);
+			skipLbl.Margin = new Thickness(0, 0, 10, 0);
+			skipLbl.VerticalAlignment = VerticalAlignment.Center;
+			skipRow.Children.Add(skipLbl);
+			skipRow.Children.Add(KclUi.Button(KclL.T("清除跳过", "Clear skip"), delegate
+			{
+				KclStore.Set("SkippedUpdateVersion", "");
+				KclMotion.Toast(KclL.T("已恢复接收该版本更新提示", "Skipped version cleared"));
+				KclHub.Open("settings", false, true);
+			}, false, 11.4));
+			updPanel.Children.Add(KclUi.SettingRow(KclL.T("跳过此版本", "Skipped version"), KclL.T("自动检查时不再提示该版本；手动点击「检查更新」仍可重新选择下载。", "Auto-check ignores this version; manual check still offers it."), skipRow));
+		}
+		updPanel.Children.Add(KclUi.Divider());
+		WrapPanel updBtns = new WrapPanel();
+		updBtns.Children.Add(KclUi.Button(KclL.T("立即检查更新", "Check for updates"), delegate { KclAutoUpdate.CheckNow(); }, true, 12.0));
+		updBtns.Children.Add(Margin(KclUi.Button(KclL.T("回滚到上一备份", "Rollback to last backup"), delegate
+		{
+			string backup = KclAutoUpdate.LatestBackupDir();
+			if (string.IsNullOrEmpty(backup))
+			{
+				KclMotion.Toast(KclL.T("暂无可回滚的更新备份（每次更新前会自动备份核心文件）", "No update backup available yet"), true);
+				return;
+			}
+			string name = System.IO.Path.GetFileName(backup);
+			if (KclHub.Confirm(KclL.T("回滚到上一版本？", "Rollback to previous version?"),
+				KclL.T("将使用备份 " + name + " 恢复 KclGlass.dll 与启动器主程序；回滚程序会等你关闭启动器后自动应用并重新启动，账号、壁纸与 KCL 配置不受影响。", "Will restore KclGlass.dll and the launcher from backup " + name + " after you close the launcher and then restart automatically."),
+				KclL.T("开始回滚", "Rollback"), KclL.T("取消", "Cancel")))
+			{
+				KclAutoUpdate.RequestRollback();
+			}
+		}, false, 12.0), 8.0));
+		updPanel.Children.Add(KclUi.AddClickPadding(updBtns));
+		TextBlock updHint = KclUi.Label(KclL.T("稳定版 / 测试版通道切换后，下次检查更新即生效；回滚会恢复更新前自动备份的核心文件。", "Channel changes apply on the next update check; rollback restores the auto-backed core files."), 10.8, false, true);
+		updHint.Margin = new Thickness(0, 8, 0, 0);
+		updPanel.Children.Add(updHint);
+		stackPanel.Children.Add(KclUi.GlassCard(updPanel, 20.0, new Thickness(18.0, 14.0, 18.0, 14.0)));
+		KclUi.AddGap(stackPanel, 12.0);
 		StackPanel stackPanel3 = new StackPanel();
 		stackPanel3.Children.Add(KclUi.Label(KclL.T("通用与调试", "General & debug"), 15.0, bold: true));
 		KclUi.AddGap(stackPanel3, 6.0);

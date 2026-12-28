@@ -216,15 +216,30 @@ namespace KclGlass
 
         // ------------------------------------------------------------------ 设置页：移除“基础”卡片 + 新增 home 预设项
 
+        // 删除原版「个性化」下的「基础」与「背景图片」两张卡片（整块移除，不留空白）
         private static void HideBasicCard(FrameworkElement page)
         {
-            FrameworkElement card = GetMember(page, "CardLauncher") as FrameworkElement;
-            if (card == null) card = page.FindName("CardLauncher") as FrameworkElement;
-            if (card == null) card = FindCardByTitle(page, "基础");
-            if (card != null && card.Visibility != Visibility.Collapsed)
+            HideSetupCard(page, "CardLauncher", "基础", "basic");
+            HideSetupCard(page, "CardBackground", "背景图片", "background");
+        }
+
+        private static void HideSetupCard(FrameworkElement page, string member, string title, string logName)
+        {
+            FrameworkElement card = GetMember(page, member) as FrameworkElement;
+            if (card == null) card = page.FindName(member) as FrameworkElement;
+            if (card == null) card = FindCardByTitle(page, title);
+            if (card == null) return;
+            if (card.Visibility != Visibility.Collapsed)
             {
                 card.Visibility = Visibility.Collapsed;
-                Boot.Log("home: basic card hidden");
+                card.Height = 0;
+                card.Margin = new Thickness(0);
+                Boot.Log("home: " + logName + " card hidden");
+            }
+            var host = VisualTreeHelper.GetParent(card) as FrameworkElement;
+            if (host != null && host.Name == "PanMain" && host.Visibility != Visibility.Collapsed)
+            {
+                // 卡片本身已隐藏，父容器保留其余卡片
             }
         }
 
@@ -401,7 +416,7 @@ namespace KclGlass
                 VerticalAlignment = VerticalAlignment.Top,
                 Child = new TextBlock
                 {
-                    Text = "V1.3.5",
+                    Text = "V1.3.6",
                     FontFamily = LatinFont, FontSize = 11, FontWeight = FontWeights.Bold,
                     Foreground = Brushes.White
                 }
@@ -411,7 +426,17 @@ namespace KclGlass
             head.Children.Add(ver);
             wrap.Children.Add(head);
 
-            wrap.Children.Add(BuildLogCard("V1.3.5", "本次更新 · 左下角检查更新与下载确认", Aqua, new[]
+            wrap.Children.Add(BuildLogCard("V1.3.6", "本次更新 · 地图下载、3D 披风、托盘与体验增强", Aqua, new[]
+            {
+                new LogItem("地图（实验）下载", "原版下载页新增「地图（实验）」分类：可从镜像搜索地图、查看文件版本并一键下载安装到当前版本存档；该功能仍属实验阶段。"),
+                new LogItem("3D 披风与头部跟随", "主界面 3D 人物自动检测并挂载当前披风；头部随鼠标方向自然转动，按住人物拖动即可旋转查看披风与全身。"),
+                new LogItem("可拖动 KCL 悬浮球", "悬浮球默认停靠右上角且不遮挡版本徽章，按住即可拖动到任意位置，位置自动记忆。"),
+                new LogItem("托盘与关闭确认", "点击右上角 X 弹出「关闭窗口 / 隐藏到托盘」确认窗，支持「下次不再提醒」；隐藏后可从系统托盘一键恢复。"),
+                new LogItem("下载任务中心增强", "保留原版任务卡片与取消按钮，新增总进度、实时速度、剩余文件、线程调节、全部取消、复制摘要与最近任务历史。"),
+                new LogItem("界面精简与增强", "设置个性化移除基础功能与背景图片；新增启动器更新与回滚、Beta 更新通道、Ctrl+K 页面搜索、Mod 全部更新、JVM 预设、迁移包含存档/Mod、存档云备份 WebDAV。")
+            }));
+
+            wrap.Children.Add(BuildLogCard("V1.3.5", "往期更新 · 左下角检查更新与下载确认", Aqua, new[]
             {
                 new LogItem("左下角检查更新按钮", "工作台左侧栏底部新增常驻「检查更新」按钮：当前没有下载任务时，点击即向 GitHub 检查最新版本；已是最新则提示当前版本。"),
                 new LogItem("先询问再下载", "启动自动检测或手动检查发现新版本时，先弹出液态玻璃更新确认窗，展示版本号与更新内容；选「暂不更新」不会下载，选「立即下载」才开始，不再后台静默下载。"),

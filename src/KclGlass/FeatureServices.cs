@@ -1675,6 +1675,10 @@ namespace KclGlass
             {
                 SetAutoStart(!IsAutoStartEnabled());
             });
+            AddRow(stack, "隐藏到托盘", null, delegate
+            {
+                Dispatcher(delegate { try { if (_main != null) _main.Hide(); } catch { } });
+            });
             var sep = new Border
             {
                 Height = 1,
@@ -1819,6 +1823,7 @@ namespace KclGlass
         private static void ExitApp()
         {
             try { CloseMenu(); } catch { }
+            try { MainTrayGuard.AllowClose(); } catch { }
             try
             {
                 var n = _notify as System.Windows.Forms.NotifyIcon;
@@ -1831,6 +1836,17 @@ namespace KclGlass
             {
                 try { if (_main != null) _main.Close(); } catch { }
             }
+        }
+
+        /// <summary>通过系统托盘气泡提示（主窗口隐藏到托盘时使用）。</summary>
+        public static void Balloon(string title, string text)
+        {
+            try
+            {
+                var n = _notify as System.Windows.Forms.NotifyIcon;
+                if (n != null) n.ShowBalloonTip(2200, title ?? "KCL PRO", text ?? "", System.Windows.Forms.ToolTipIcon.Info);
+            }
+            catch { }
         }
 
         private static void ShowMain(Window win)

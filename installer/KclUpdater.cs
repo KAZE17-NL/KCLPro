@@ -51,6 +51,7 @@ namespace KclProUpdate
             string pidText = Get(opt, "pid", "0");
             string restart = Get(opt, "restart", "0");
             string logArg = Get(opt, "log", "");
+            string rollback = Get(opt, "rollback", "");
 
             try
             {
@@ -74,6 +75,26 @@ namespace KclProUpdate
                 }
                 if (!File.Exists(exe)) return Fail("launcher exe missing: " + exe);
 
+                if (rollback.Length > 0)
+                {
+                    if (!Directory.Exists(rollback)) return Fail("backup directory missing: " + rollback);
+                    if (!File.Exists(Path.Combine(rollback, "KclGlass.dll"))) return Fail("backup has no KclGlass.dll: " + rollback);
+                    WaitForLauncher(pidText, exe);
+                    CopyTree(rollback, dir, true);
+                    Log("rollback applied from " + rollback + " to " + dir);
+                    if (restart == "1")
+                    {
+                        try
+                        {
+                            ProcessStartInfo rpsi = new ProcessStartInfo(exe) { WorkingDirectory = dir, UseShellExecute = true };
+                            Process.Start(rpsi);
+                            Log("relaunched launcher after rollback");
+                        }
+                        catch (Exception ex) { Log("relaunch after rollback failed: " + ex.Message); }
+                    }
+                    return 0;
+                }
+
                 if (sha256.Length > 0)
                 {
                     string actual = Sha256File(payload);
@@ -82,45 +103,7 @@ namespace KclProUpdate
                     Log("sha256 ok " + actual);
                 }
 
-                int pid = 0;
-                int.TryParse(pidText, out pid);
-                if (pid > 0)
-                {
-                    Log("waiting for pid " + pid);
-                    for (int i = 0; i < 86400; i++)
-                    {
-                        try
-                        {
-                            using (Process p = Process.GetProcessById(pid))
-                            {
-                                if (p.HasExited) break;
-                            }
-                        }
-                        catch { break; }
-                        Thread.Sleep(500);
-                    }
-                }
-
-                // Also wait for any other launcher instance (same exe name) to exit.
-                string procName = Path.GetFileNameWithoutExtension(exe);
-                Log("waiting for launcher process name=" + procName);
-                for (int i = 0; i < 86400; i++)
-                {
-                    Process[] ps = Process.GetProcessesByName(procName);
-                    bool alive = false;
-                    for (int j = 0; j < ps.Length; j++)
-                    {
-                        try
-                        {
-                            if (!ps[j].HasExited) { alive = true; break; }
-                        }
-                        catch { }
-                        finally { try { ps[j].Dispose(); } catch { } }
-                    }
-                    if (!alive) break;
-                    Thread.Sleep(700);
-                }
-                Thread.Sleep(500);
+                WaitForLauncher(pidText, exe);
 
                 string tmp = Path.Combine(Path.GetTempPath(), "KCLPro_update_" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(tmp);
@@ -228,13 +211,55 @@ namespace KclProUpdate
             catch (Exception ex) { Log("backup warning: " + ex.Message); }
         }
 
-        private static void CopyTree(string src, string dst)
+        private static void WaitForLauncher(string pidText, string exe)
+        {
+            int pid = 0;
+            int.TryParse(pidText, out pid);
+            if (pid > 0)
+            {
+                Log("waiting for pid " + pid);
+                for (int i = 0; i < 86400; i++)
+                {
+                    try
+                    {
+                        using (Process p = Process.GetProcessById(pid))
+                        {
+                            if (p.HasExited) break;
+                        }
+                    }
+                    catch { break; }
+                    Thread.Sleep(500);
+                }
+            }
+            // Also wait for any other launcher instance (same exe name) to exit.
+            string procName = Path.GetFileNameWithoutExtension(exe);
+            Log("waiting for launcher process name=" + procName);
+            for (int i = 0; i < 86400; i++)
+            {
+                Process[] ps = Process.GetProcessesByName(procName);
+                bool alive = false;
+                for (int j = 0; j < ps.Length; j++)
+                {
+                    try
+                    {
+                        if (!ps[j].HasExited) { alive = true; break; }
+                    }
+                    catch { }
+                    finally { try { ps[j].Dispose(); } catch { } }
+                }
+                if (!alive) break;
+                Thread.Sleep(700);
+            }
+            Thread.Sleep(500);
+        }
+
+        private static void CopyTree(string src, string dst, bool includeConfig = false)
         {
             string[] files = Directory.GetFiles(src, "*", SearchOption.AllDirectories);
             foreach (string file in files)
             {
                 string rel = file.Substring(src.Length).TrimStart('\\', '/');
-                if (rel.Replace('/', '\\').Equals("PCL\\KCLPro.json", StringComparison.OrdinalIgnoreCase))
+                if (!includeConfig && rel.Replace('/', '\\').Equals("PCL\\KCLPro.json", StringComparison.OrdinalIgnoreCase))
                     continue; // keep user settings; version is patched separately below
                 string target = Path.Combine(dst, rel);
                 string parent = Path.GetDirectoryName(target);
